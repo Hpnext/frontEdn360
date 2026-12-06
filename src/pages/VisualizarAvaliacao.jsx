@@ -1,9 +1,8 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import api from '../services/api';
-import brasaoApm from '../assets/brasao-apm.png'; // Mesma imagem usada nas demais telas do sistema
+import brasaoApm from '../assets/brasao-apm.png';
 
-// Paleta de cores baseada no brasão da APM (mesma das demais telas)
 const cores = {
   bgDark: '#0a1e38',
   painel: '#0f2337',
@@ -34,7 +33,7 @@ export default function VisualizarAvaliacao() {
 
   const [atribuicao, setAtribuicao] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [mensagem, setMensagem] = useState("");
+  const [mensagem, setMensagem] = useState('');
 
   useEffect(() => {
     api.get(`/avaliacoes/${id}`)
@@ -43,21 +42,22 @@ export default function VisualizarAvaliacao() {
         setLoading(false);
       })
       .catch(error => {
-        console.error("Erro ao carregar dados da avaliação:", error);
-        setMensagem("Erro ao carregar os dados. Verifique a conexão.");
+        console.error('Erro ao carregar dados da avaliação:', error);
+        setMensagem('Erro ao carregar os dados. Verifique a conexão.');
         setLoading(false);
       });
   }, [id]);
 
-  // Recupera o array de respostas que vem do backend Java
-  const arrayRespostas = atribuicao?.respostas || [];
+  const arrayRespostas = Array.isArray(atribuicao?.respostas) ? atribuicao.respostas : [];
 
-  // Calcula a média automaticamente independente da quantidade de atributos
   let mediaGeral = 0;
   if (arrayRespostas.length > 0) {
-    const soma = arrayRespostas.reduce((acumulador, resp) => acumulador + resp.nota, 0);
+    const soma = arrayRespostas.reduce((acumulador, resp) => acumulador + (Number(resp.nota) || 0), 0);
     mediaGeral = soma / arrayRespostas.length;
   }
+
+  const nomeCiclo = atribuicao?.nomeCiclo || atribuicao?.ciclo?.nome || '-';
+  const nomeAvaliado = atribuicao?.avaliado?.nome || atribuicao?.nomeAvaliado || '-';
 
   return (
     <div className="visualizar-avaliacao-apm" style={{ minHeight: '100vh', backgroundColor: cores.bgDark, color: cores.texto, fontFamily: 'sans-serif' }}>
@@ -112,7 +112,6 @@ export default function VisualizarAvaliacao() {
         }
       `}</style>
 
-      {/* Cabeçalho institucional */}
       <header style={{
         display: 'flex',
         alignItems: 'center',
@@ -154,7 +153,6 @@ export default function VisualizarAvaliacao() {
         </button>
       </header>
 
-      {/* Estado de carregamento */}
       {loading && (
         <main style={{ display: 'flex', justifyContent: 'center', paddingTop: '80px' }}>
           <div role="status" aria-live="polite" style={{
@@ -171,7 +169,6 @@ export default function VisualizarAvaliacao() {
         </main>
       )}
 
-      {/* Estado de erro */}
       {!loading && mensagem && (
         <main style={{ display: 'flex', justifyContent: 'center', paddingTop: '80px' }}>
           <div role="alert" style={{
@@ -189,11 +186,9 @@ export default function VisualizarAvaliacao() {
         </main>
       )}
 
-      {/* Conteúdo principal */}
       {!loading && !mensagem && atribuicao && (
         <main className="paineis-avaliacao">
 
-          {/* Coluna 1: Detalhes */}
           <section aria-labelledby="detalhes-heading" style={{
             padding: '22px',
             backgroundColor: cores.painel,
@@ -213,10 +208,10 @@ export default function VisualizarAvaliacao() {
 
             <div className="detalhes-grid">
               <span style={{ color: cores.textoMuted, fontWeight: 'bold' }}>Ciclo:</span>
-              <span>{atribuicao.ciclo?.nome || '-'}</span>
+              <span>{nomeCiclo}</span>
 
               <span style={{ color: cores.textoMuted, fontWeight: 'bold' }}>Avaliado:</span>
-              <span>{atribuicao?.avaliado?.nome} <span style={{ color: cores.textoMuted, fontSize: '12px' }}>(Você)</span></span>
+              <span>{nomeAvaliado} <span style={{ color: cores.textoMuted, fontSize: '12px' }}>(Você)</span></span>
 
               <span style={{ color: cores.textoMuted, fontWeight: 'bold' }}>Avaliador:</span>
               <span style={{ color: cores.cinza, fontStyle: 'italic' }}>Confidencial</span>
@@ -237,7 +232,6 @@ export default function VisualizarAvaliacao() {
             </div>
           </section>
 
-          {/* Coluna 2: Notas */}
           <section aria-labelledby="notas-heading" style={{
             padding: '25px',
             backgroundColor: cores.painel,
@@ -262,24 +256,27 @@ export default function VisualizarAvaliacao() {
             ) : (
               <div>
                 <ul style={{ listStyle: 'none', margin: 0, padding: 0, marginBottom: '24px' }}>
-                  {arrayRespostas.map((resp) => (
-                    <li key={resp.id} style={{ padding: '12px 0', borderBottom: `1px solid ${cores.borda}` }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                        <span style={{ fontWeight: 'bold' }}>
-                          {resp.atributo?.nome || 'Atributo Desconhecido'}
-                        </span>
-                        <span style={{ fontSize: '17px', fontWeight: 'bold', color: cores.ouro }}>
-                          {resp.nota} <span style={{ fontSize: '12px', color: cores.textoMuted, fontWeight: 'normal' }}>/ 5</span>
-                        </span>
-                      </div>
-                      <div className="barra-nota-fundo" role="img" aria-label={`Nota ${resp.nota} de 5`}>
-                        <div className="barra-nota-preenchida" style={{ width: `${(resp.nota / 5) * 100}%` }} />
-                      </div>
-                    </li>
-                  ))}
+                  {arrayRespostas.map((resp, idx) => {
+                    const notaNum = Number(resp.nota) || 0;
+                    const nomeAttr = resp.atributo?.nome || resp.nomeAtributo || 'Atributo Desconhecido';
+                    return (
+                      <li key={resp.id ?? idx} style={{ padding: '12px 0', borderBottom: `1px solid ${cores.borda}` }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                          <span style={{ fontWeight: 'bold' }}>
+                            {nomeAttr}
+                          </span>
+                          <span style={{ fontSize: '17px', fontWeight: 'bold', color: cores.ouro }}>
+                            {notaNum} <span style={{ fontSize: '12px', color: cores.textoMuted, fontWeight: 'normal' }}>/ 5</span>
+                          </span>
+                        </div>
+                        <div className="barra-nota-fundo" role="img" aria-label={`Nota ${notaNum} de 5`}>
+                          <div className="barra-nota-preenchida" style={{ width: `${(notaNum / 5) * 100}%` }} />
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ul>
 
-                {/* MÉDIA GERAL */}
                 <div style={{
                   backgroundColor: cores.painelAlt,
                   padding: '16px 20px',

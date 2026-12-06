@@ -1,7 +1,7 @@
 import axios from 'axios';
 
 const api = axios.create({
-  baseURL: 'https://projeto360-production.up.railway.app',
+  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:8081',
 });
 
 // Interceptor de Requisição (Envia o token)
@@ -13,7 +13,7 @@ api.interceptors.request.use(async (config) => {
   return config;
 });
 
-// Interceptor de Resposta (Silencia os alerts e apenas lida com os dados ou logs)
+// Interceptor de Resposta (Limpa sessão em 401 e propaga erros estruturados)
 api.interceptors.response.use(
   (response) => {
     return response;
@@ -22,16 +22,16 @@ api.interceptors.response.use(
     if (error.response) {
       const status = error.response.status;
 
-      // 401: Token inválido ou expirado (Apenas limpa o token e redireciona, sem alert)
+      // 401: Token inválido ou expirado
       if (status === 401) {
         localStorage.removeItem('auth_token');
-        window.location.href = '/login'; 
+        localStorage.removeItem('papel_usuario');
+        window.location.href = '/login';
       }
-      
-      // Para 403, 500 ou outros erros, apenas registramos no console de forma limpa
-      console.error("Erro na API:", error.response.status, error.response.data);
+
+      console.error('Erro na API:', error.response.status, error.response.data);
     } else {
-      console.error("Erro de conexão com o servidor:", error.message);
+      console.error('Erro de conexão com o servidor:', error.message);
     }
 
     return Promise.reject(error);

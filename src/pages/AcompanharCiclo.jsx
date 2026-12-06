@@ -27,17 +27,15 @@ export default function AcompanharCiclo() {
   const [loading, setLoading] = useState(false);
   const [erroBusca, setErroBusca] = useState(false);
   const [buscou, setBuscou] = useState(false);
-  
-  // NOVO ESTADO: Controla o carregamento da simulação
   const [simulando, setSimulando] = useState(false);
-  
+
   const navigate = useNavigate();
 
   useEffect(() => {
     api.get('/ciclos')
       .then(res => setCiclos(res.data))
       .catch(err => {
-        console.error("Erro ao buscar ciclos:", err);
+        console.error('Erro ao buscar ciclos:', err);
         setErroCiclos(true);
       });
   }, []);
@@ -54,34 +52,30 @@ export default function AcompanharCiclo() {
         setAtribuicoes(res.data);
       })
       .catch(err => {
-        console.error("Erro ao buscar atribuições:", err);
+        console.error('Erro ao buscar atribuições:', err);
         setErroBusca(true);
       })
       .finally(() => setLoading(false));
   };
 
-  // NOVA FUNÇÃO: Dispara a simulação no backend
   const handleSimular = () => {
     if (!cicloSelecionado) return;
-    
-    // Confirmação de segurança para evitar cliques acidentais
-    if (!window.confirm("Atenção: Isso preencherá TODAS as avaliações pendentes deste ciclo com notas aleatórias. Deseja continuar?")) {
+
+    if (!window.confirm('Atenção: Isso preencherá TODAS as avaliações pendentes deste ciclo com notas aleatórias. Deseja continuar?')) {
       return;
     }
 
     setSimulando(true);
 
-    // ATENÇÃO: Verifique em qual Controller (Resource) você colocou o método no Java.
-    // Se colocou no AvaliacaoResource, use '/avaliacoes/simular/'. 
-    // Se colocou no AtribuicaoResource, mude para '/atribuicoes/simular/' abaixo.
     api.post(`/avaliacoes/simular/${cicloSelecionado}`)
       .then(() => {
-        alert("Simulação concluída com sucesso!");
-        handleBuscar(); // Recarrega a tabela automaticamente para atualizar os status
+        alert('Simulação concluída com sucesso!');
+        handleBuscar();
       })
       .catch(err => {
-        console.error("Erro ao simular respostas:", err);
-        alert("Erro ao executar a simulação. Verifique o console do backend.");
+        console.error('Erro ao simular respostas:', err);
+        const msg = err.response?.data?.message || 'Erro ao executar a simulação. Verifique suas permissões e tente novamente.';
+        alert(msg);
       })
       .finally(() => setSimulando(false));
   };
@@ -151,24 +145,24 @@ export default function AcompanharCiclo() {
               <button className="btn-buscar" onClick={handleBuscar} disabled={!cicloSelecionado || loading || simulando} style={{ padding: '11px 20px', background: `linear-gradient(180deg, ${cores.ouro} 0%, ${cores.ouroEscuro} 100%)`, color: cores.bgDark, border: 'none', borderRadius: '5px', cursor: (!cicloSelecionado || loading || simulando) ? 'not-allowed' : 'pointer', fontWeight: 'bold', fontSize: '14px', height: '42px' }}>
                 {loading ? 'Buscando...' : 'Buscar Atribuições'}
               </button>
-              
-              {/* NOVO BOTÃO DE SIMULAÇÃO */}
-              <button 
-                className="btn-simular" 
-                onClick={handleSimular} 
-                disabled={!cicloSelecionado || loading || simulando} 
-                style={{ 
-                  padding: '11px 20px', 
-                  backgroundColor: 'transparent', 
-                  color: cores.vermelhoClaro, 
-                  border: `1px solid ${cores.vermelhoClaro}`, 
-                  borderRadius: '5px', 
-                  cursor: (!cicloSelecionado || loading || simulando) ? 'not-allowed' : 'pointer', 
-                  fontWeight: 'bold', 
-                  fontSize: '14px', 
+
+              <button
+                className="btn-simular"
+                onClick={handleSimular}
+                disabled={!cicloSelecionado || loading || simulando}
+                style={{
+                  padding: '11px 20px',
+                  backgroundColor: 'transparent',
+                  color: cores.vermelhoClaro,
+                  border: `1px solid ${cores.vermelhoClaro}`,
+                  borderRadius: '5px',
+                  cursor: (!cicloSelecionado || loading || simulando) ? 'not-allowed' : 'pointer',
+                  fontWeight: 'bold',
+                  fontSize: '14px',
                   height: '42px',
-                  marginLeft: 'auto' // Empurra o botão para a direita se houver espaço
-                }}>
+                  marginLeft: 'auto'
+                }}
+              >
                 {simulando ? 'Processando...' : '🤖 Simular Respostas'}
               </button>
 
@@ -204,7 +198,7 @@ export default function AcompanharCiclo() {
                     <tr key={a.id}>
                       <td style={{ textAlign: 'left' }}>{a.avaliador ? a.avaliador.nome : '-'}</td>
                       <td style={{ textAlign: 'left' }}>{a.avaliado ? a.avaliado.nome : '-'}</td>
-                      
+
                       <td style={{ textAlign: 'left' }}>
                         {a.statusAvaliacao === 'CONCLUIDA' ? (
                           <span style={{ backgroundColor: cores.verde, color: '#fff', padding: '3px 9px', borderRadius: '4px', fontWeight: 'bold', fontSize: '12px' }}>CONCLUÍDA</span>

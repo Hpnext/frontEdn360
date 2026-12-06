@@ -32,16 +32,15 @@ export default function ResponderAtribuicao() {
   const navigate = useNavigate();
 
   const [atribuicao, setAtribuicao] = useState(null);
-  const [atributos, setAtributos] = useState([]); // Busca direto do banco
+  const [atributos, setAtributos] = useState([]);
   const [respostas, setRespostas] = useState({});
 
   const [loading, setLoading] = useState(true);
   const [erroCarregamento, setErroCarregamento] = useState(false);
-  const [mensagem, setMensagem] = useState("");
+  const [mensagem, setMensagem] = useState('');
   const [enviando, setEnviando] = useState(false);
 
   useEffect(() => {
-    // Busca a atribuição e a lista de atributos do banco simultaneamente
     Promise.all([
       api.get(`/atribuicoes/${id}`),
       api.get('/atributos')
@@ -52,8 +51,8 @@ export default function ResponderAtribuicao() {
         setLoading(false);
       })
       .catch(error => {
-        console.error("Erro ao carregar dados:", error);
-        setMensagem("Erro ao carregar os dados. Verifique a conexão.");
+        console.error('Erro ao carregar dados:', error);
+        setMensagem(error.response?.data?.message || 'Erro ao carregar os dados. Verifique a conexão.');
         setErroCarregamento(true);
         setLoading(false);
       });
@@ -69,26 +68,25 @@ export default function ResponderAtribuicao() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setEnviando(true);
-    setMensagem("Enviando avaliação...");
+    setMensagem('Enviando avaliação...');
 
-    // Monta o array dinâmico exigido pelo backend
     const notasFormatadas = atributos.map(attr => ({
       atributoId: attr.id,
       valor: parseInt(respostas[attr.id], 10)
     }));
 
     const payloadEnvio = {
-      atribuicaoId: parseInt(id),
+      atribuicaoId: parseInt(id, 10),
       notas: notasFormatadas
     };
 
     try {
       await api.post('/avaliacoes/responder', payloadEnvio);
-      setMensagem("✅ Avaliação enviada com sucesso!");
+      setMensagem('✅ Avaliação enviada com sucesso!');
       setTimeout(() => navigate('/minhas-atribuicoes'), 2000);
     } catch (error) {
-      console.error("Erro ao enviar avaliação:", error);
-      const mensagemErro = error.response?.data?.message || "Verifique os dados e tente novamente.";
+      console.error('Erro ao enviar avaliação:', error);
+      const mensagemErro = error.response?.data?.message || 'Verifique os dados e tente novamente.';
       setMensagem(`❌ Erro ao enviar a avaliação: ${mensagemErro}`);
       setEnviando(false);
     }
@@ -151,7 +149,7 @@ export default function ResponderAtribuicao() {
               <span style={{ color: cores.textoMuted, fontWeight: 'bold' }}>Avaliado:</span>
               <span style={{ color: cores.ouro, fontWeight: 'bold' }}>{atribuicao?.avaliado?.nome}</span>
               <span style={{ color: cores.textoMuted, fontWeight: 'bold' }}>Ciclo:</span>
-              <span>{atribuicao?.cicloId || 'N/A'}</span>
+              <span>{atribuicao?.nomeCiclo || atribuicao?.cicloId || 'N/A'}</span>
               <span style={{ color: cores.textoMuted, fontWeight: 'bold' }}>Status:</span>
               <span>
                 <span style={{ backgroundColor: corStatus(atribuicao?.statusAvaliacao), color: '#fff', padding: '3px 9px', borderRadius: '4px', fontWeight: 'bold', fontSize: '12px' }}>
@@ -167,7 +165,6 @@ export default function ResponderAtribuicao() {
             </h2>
 
             <form onSubmit={handleSubmit}>
-              {/* O map agora é feito no estado 'atributos' que veio do banco de dados */}
               {atributos.map((attr) => (
                 <div className="bloco-atributo" key={attr.id}>
                   <h3 style={{ margin: '0 0 6px 0', fontSize: '15px', color: cores.texto }}>{attr.nome}</h3>
@@ -196,7 +193,7 @@ export default function ResponderAtribuicao() {
               </button>
 
               {mensagem && (
-                <div role="status" style={{ textAlign: 'center', marginTop: '15px', fontWeight: 'bold', color: mensagem.includes("Erro") || mensagem.includes("❌") ? cores.vermelhoClaro : cores.verde }}>
+                <div role="status" style={{ textAlign: 'center', marginTop: '15px', fontWeight: 'bold', color: mensagem.includes('Erro') || mensagem.includes('❌') ? cores.vermelhoClaro : cores.verde }}>
                   {mensagem}
                 </div>
               )}

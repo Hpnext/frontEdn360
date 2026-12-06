@@ -113,7 +113,7 @@ function Login() {
         )}
 
         <div style={{ display: 'flex', flexDirection: 'column', width: '100%' }}>
-          <label style={{ marginBottom: '5px', fontWeight: 'bold', color: '#9fb8d9' }}>Matrícula:</label>
+          <label style={{ marginBottom: '5px', fontWeight: 'bold', color: '#9fb8d9' }}>Matrícula/CPF:</label>
           <input
             type="text"
             value={matricula}
