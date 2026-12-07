@@ -348,7 +348,8 @@ export default function Coordenacao() {
     modo: 'INSTRUTOR',
     instrutorId: '',
     materiaId: '',
-    nomeInstrucao: ''
+    nomeInstrucao: '',
+    naoMinistrada: false
   });
   const [salvandoEdicaoAula, setSalvandoEdicaoAula] = useState(false);
 
@@ -883,7 +884,8 @@ export default function Coordenacao() {
       modo: temInstrucao && !temInstrutor ? 'INSTRUCAO' : 'INSTRUTOR',
       instrutorId: instrutorAtualId ? String(instrutorAtualId) : '',
       materiaId: materiaAtualId ? String(materiaAtualId) : '',
-      nomeInstrucao: temInstrucao ? String(aula.instrucaoAvulsa).trim() : ''
+      nomeInstrucao: temInstrucao ? String(aula.instrucaoAvulsa).trim() : '',
+      naoMinistrada: Boolean(aula.naoMinistrada)
     });
     setMensagemCadastroAula('');
   };
@@ -902,7 +904,7 @@ export default function Coordenacao() {
     const diaCalculado = getDiaDaSemana(dataFormatada) || aula.diaDaSemana;
     const pelotaoAlvoId = aula.pelotaoId ?? aula.pelotao?.id ?? parseInt(pelotaoAtivoFiltro, 10);
 
-    if (formEdicaoAula.modo === 'INSTRUTOR' && formEdicaoAula.instrutorId && formEdicaoAula.materiaId) {
+    if (formEdicaoAula.modo === 'INSTRUTOR' && formEdicaoAula.instrutorId && formEdicaoAula.materiaId && !formEdicaoAula.naoMinistrada) {
       const choqueEdicao = haChoqueHorarioEmOutroPelotao(
         formEdicaoAula.instrutorId,
         dataFormatada,
@@ -932,6 +934,7 @@ export default function Coordenacao() {
 
       const atribuiuInstrutor = formEdicaoAula.modo === 'INSTRUTOR' && formEdicaoAula.instrutorId && formEdicaoAula.materiaId;
       const nomeInstrucao = (formEdicaoAula.nomeInstrucao || '').trim();
+      const naoMinistradaFlag = Boolean(formEdicaoAula.naoMinistrada);
 
       const payload = atribuiuInstrutor
         ? {
@@ -944,7 +947,8 @@ export default function Coordenacao() {
             instrutorId: parseInt(formEdicaoAula.instrutorId, 10),
             materiaId: parseInt(formEdicaoAula.materiaId, 10),
             status: 'PREENCHIDA',
-            instrucaoAvulsa: null
+            instrucaoAvulsa: null,
+            naoMinistrada: naoMinistradaFlag
           }
         : {
             id: aula.id,
@@ -956,12 +960,17 @@ export default function Coordenacao() {
             instrutorId: null,
             materiaId: null,
             status: qtsSemanaFechado ? 'FECHADA' : 'ABERTA',
-            instrucaoAvulsa: nomeInstrucao || null
+            instrucaoAvulsa: nomeInstrucao || null,
+            naoMinistrada: naoMinistradaFlag
           };
 
       await api.put(`/grade-aulas/${aula.id}`, payload);
       setAulaEmEdicaoChave(null);
-      setMensagemCadastroAula('Horário do QTS alterado com sucesso!');
+      setMensagemCadastroAula(
+        naoMinistradaFlag
+          ? 'Aula marcada como não ministrada e carga horária descontabilizada!'
+          : 'Horário do QTS alterado com sucesso!'
+      );
       if (usuario) await carregarDados(usuario);
     } catch (error) {
       setMensagemCadastroAula(error.response?.data?.message || 'Erro ao alterar o horário do QTS.');
@@ -1209,7 +1218,8 @@ export default function Coordenacao() {
               instrutorId: instrutorIdNum,
               materiaId: materiaIdNum,
               status: 'PREENCHIDA',
-              instrucaoAvulsa: null
+              instrucaoAvulsa: null,
+              naoMinistrada: false
             }
           : {
               data: dataFormatada,
@@ -1218,7 +1228,8 @@ export default function Coordenacao() {
               horarioFim: fim,
               pelotaoId: parseInt(pelotaoAbertura, 10),
               status: 'ABERTA',
-              instrucaoAvulsa: nomeInstrucao || null
+              instrucaoAvulsa: nomeInstrucao || null,
+              naoMinistrada: false
             };
 
         return api.post('/grade-aulas', payload);
@@ -1502,6 +1513,12 @@ export default function Coordenacao() {
           color: #111111;
           font-weight: 700;
         }
+        .qts-card-aula--nao-ministrada {
+          background-color: #fee2e2;
+          border: 1.5px solid #b91c1c;
+          color: #7f1d1d;
+          font-weight: 700;
+        }
         .qts-card-aula--aberta {
           background-color: #fef9c3;
           border: 1.5px dashed #ca8a04;
@@ -1518,7 +1535,7 @@ export default function Coordenacao() {
         .qts-aula-aberta-clicavel .qts-card-aula--aberta:hover { background-color: #fde047; }
         .qts-celula-clicavel { cursor: pointer; }
         .qts-celula-clicavel:hover { background-color: #f8fafc !important; }
-        .qts-celula-marcada { background-color: #eff6ff !important; min-width: 155px; }
+        .qts-celula-marcada { background-color: #eff6ff !important; min-width: 165px; }
         .qts-card-aula--marcada {
           background-color: #dbeafe;
           border: 1.5px solid #1d4ed8;
@@ -1596,7 +1613,7 @@ export default function Coordenacao() {
               <p style={{ margin: '4px 0 0 0', fontSize: '12px', color: '#334155' }}>
                 Semana exibida: <strong>{formatarDataBR(segundaSemana)}</strong> (Segunda) a <strong>{formatarDataBR(sabadoSemana)}</strong> (Sábado).
                 {isAdmin
-                  ? ' Clique em um horário livre para abrir ou em um horário já preenchido para alterar em caso de imprevisto.'
+                  ? ' Clique em um horário livre para abrir ou em um horário já preenchido para alterar/descontabilizar.'
                   : (qtsSemanaFechado
                     ? ' Este QTS foi fechado pela coordenação; não é mais possível pegar horários.'
                     : ((instrutorPertenceAoPelotao || minhasMaterias.length > 0)
@@ -1800,8 +1817,8 @@ export default function Coordenacao() {
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginTop: '10px', fontSize: '12px', color: '#475569' }}>
                 <span>
                   {qtsSemanaFechado
-                    ? 'QTS fechado: você ainda pode clicar em um horário já preenchido para alterar por imprevisto.'
-                    : 'Clique nas células vazias para abrir ou em um horário já lançado para editar.'}
+                    ? 'QTS fechado: você ainda pode clicar em um horário já preenchido para alterar ou descontabilizar.'
+                    : 'Clique nas células vazias para abrir ou em um horário já lançado para editar/descontabilizar.'}
                 </span>
                 <span><strong>{totalCelulasMarcadas}</strong> célula(s) marcada(s) na grelha</span>
               </div>
@@ -2212,6 +2229,30 @@ export default function Coordenacao() {
                                       />
                                     )}
 
+                                    <label
+                                      style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: '4px',
+                                        width: '100%',
+                                        fontSize: '9px',
+                                        fontWeight: 'bold',
+                                        color: '#7f1d1d',
+                                        cursor: 'pointer',
+                                        textAlign: 'left'
+                                      }}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={Boolean(formEdicaoAula.naoMinistrada)}
+                                        onChange={(e) => setFormEdicaoAula(prev => ({
+                                          ...prev,
+                                          naoMinistrada: e.target.checked
+                                        }))}
+                                      />
+                                      <span>Aula não ministrada (descontabilizar)</span>
+                                    </label>
+
                                     <button
                                       type="button"
                                       disabled={salvandoEdicaoAula}
@@ -2233,6 +2274,7 @@ export default function Coordenacao() {
                                   </div>
                                 );
                               } else {
+                                const aulaNaoMinistrada = Boolean(aulaNesteSlot.naoMinistrada);
                                 const temInstrutorVinculado =
                                   aulaNesteSlot.instrutorId != null ||
                                   Boolean(aulaNesteSlot.instrutor?.id) ||
@@ -2374,7 +2416,9 @@ export default function Coordenacao() {
                                     (ehMinhaAula ? (usuario?.nomeGuerra || usuario?.nome) : '') ||
                                     (instrutorIdResolvido != null ? `Instrutor ${instrutorIdResolvido}` : '');
 
-                                  const classeCard = ehMinhaAula || !isAdmin ? 'qts-card-aula--minha' : 'qts-card-aula--outra';
+                                  const classeCard = aulaNaoMinistrada
+                                    ? 'qts-card-aula--nao-ministrada'
+                                    : (ehMinhaAula || !isAdmin ? 'qts-card-aula--minha' : 'qts-card-aula--outra');
 
                                   conteudo = (
                                     <div className={`qts-card-aula ${classeCard}`}>
@@ -2386,6 +2430,11 @@ export default function Coordenacao() {
                                       {nomeInstrutor && (
                                         <span style={{ fontSize: '9.5px', textTransform: 'uppercase' }}>
                                           {nomeInstrutor}
+                                        </span>
+                                      )}
+                                      {aulaNaoMinistrada && (
+                                        <span style={{ fontSize: '8.5px', fontWeight: 'bold' }}>
+                                          NÃO MINISTRADA
                                         </span>
                                       )}
                                     </div>
