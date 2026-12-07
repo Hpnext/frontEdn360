@@ -285,6 +285,8 @@ function extrairPelotaoIdsDaMateria(materia) {
       if (p && typeof p === 'object' && p.id != null) ids.push(String(p.id));
       else if (p != null) ids.push(String(p));
     });
+  } else if (materia.pelotoes && typeof materia.pelotoes === 'object' && materia.pelotoes.id != null) {
+    ids.push(String(materia.pelotoes.id));
   }
 
   if (Array.isArray(materia.pelotaoIds)) {
@@ -293,7 +295,29 @@ function extrairPelotaoIdsDaMateria(materia) {
     });
   }
 
+  if (Array.isArray(materia.atribuicoesPelotao)) {
+    materia.atribuicoesPelotao.forEach(a => {
+      if (a?.pelotaoId != null) ids.push(String(a.pelotaoId));
+    });
+  }
+
   return Array.from(new Set(ids));
+}
+
+function normalizarDiaSemana(valor) {
+  if (!valor) return '';
+  const s = String(valor)
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  if (s.includes('seg')) return 'segunda';
+  if (s.includes('ter')) return 'terca';
+  if (s.includes('qua')) return 'quarta';
+  if (s.includes('qui')) return 'quinta';
+  if (s.includes('sex')) return 'sexta';
+  if (s.includes('sab')) return 'sabado';
+  if (s.includes('dom')) return 'domingo';
+  return s.trim();
 }
 
 export default function Coordenacao() {
@@ -532,18 +556,45 @@ export default function Coordenacao() {
   const getMateriasDoInstrutor = useCallback((instrutorId, opcoes = {}) => {
     if (!instrutorId) return [];
     const { pelotaoId, exigirPelotao = false } = opcoes;
-
-    const doInstrutor = listaMaterias.filter(m =>
-      String(m.instrutorId) === String(instrutorId) ||
-      (m.instrutor && String(m.instrutor.id) === String(instrutorId))
-    );
+    const instIdStr = String(instrutorId);
 
     if (!pelotaoId) {
-      return exigirPelotao ? [] : doInstrutor;
+      if (exigirPelotao) return [];
+      return listaMaterias.filter(m => {
+        if (Array.isArray(m.atribuicoesPelotao) && m.atribuicoesPelotao.length > 0) {
+          return m.atribuicoesPelotao.some(a => String(a.instrutorId) === instIdStr);
+        }
+        return (
+          String(m.instrutorId) === instIdStr ||
+          (m.instrutor && String(m.instrutor.id) === instIdStr)
+        );
+      });
     }
 
     const pIdStr = String(pelotaoId);
-    return doInstrutor.filter(m => extrairPelotaoIdsDaMateria(m).includes(pIdStr));
+
+    return listaMaterias.filter(m => {
+      const temAtribuicoesNoPelotao =
+        Array.isArray(m.atribuicoesPelotao) &&
+        m.atribuicoesPelotao.some(a => String(a.pelotaoId) === pIdStr);
+
+      if (temAtribuicoesNoPelotao) {
+        return m.atribuicoesPelotao.some(
+          a => String(a.pelotaoId) === pIdStr && String(a.instrutorId) === instIdStr
+        );
+      }
+
+      if (Array.isArray(m.atribuicoesPelotao) && m.atribuicoesPelotao.length > 0 && exigirPelotao) {
+        return false;
+      }
+
+      const pertenceAoInstrutor =
+        String(m.instrutorId) === instIdStr ||
+        (m.instrutor && String(m.instrutor.id) === instIdStr);
+
+      if (!pertenceAoInstrutor) return false;
+      return extrairPelotaoIdsDaMateria(m).includes(pIdStr);
+    });
   }, [listaMaterias]);
 
   const turmasDisponiveisParaSelecao = (() => {
@@ -617,16 +668,25 @@ export default function Coordenacao() {
     pelotaoAtivoFiltro && idsPelotoesDoInstrutor.has(String(pelotaoAtivoFiltro))
   );
 
-  const minhasMaterias = getMateriasDoInstrutor(usuario?.id, {
-    pelotaoId: pelotaoAtivoFiltro,
-    exigirPelotao: !isAdmin
-  });
+  const minhasMaterias = !pelotaoAtivoFiltro
+    ? []
+    : getMateriasDoInstrutor(usuario?.id, {
+        pelotaoId: pelotaoAtivoFiltro,
+        exigirPelotao: true
+      });
 
   useEffect(() => {
-    if (!isAdmin && usuario?.id) {
-      setMateriaEscolhidaNaGrade(minhasMaterias.length === 1 ? String(minhasMaterias[0].id) : '');
+    if (usuario?.id) {
+      if (!pelotaoAtivoFiltro || minhasMaterias.length === 0) {
+        setMateriaEscolhidaNaGrade('');
+      } else if (minhasMaterias.length === 1) {
+        setMateriaEscolhidaNaGrade(String(minhasMaterias[0].id));
+      } else {
+        const aindaValida = minhasMaterias.some(m => String(m.id) === String(materiaEscolhidaNaGrade));
+        if (!aindaValida) setMateriaEscolhidaNaGrade('');
+      }
     }
-  }, [isAdmin, usuario?.id, pelotaoAtivoFiltro, filtroTurma, minhasMaterias]);
+  }, [usuario?.id, pelotaoAtivoFiltro, filtroTurma, minhasMaterias, materiaEscolhidaNaGrade]);
 
   const handleTrocarTurmaFiltro = (novaTurmaId) => {
     setFiltroTurma(novaTurmaId);
@@ -686,6 +746,108 @@ export default function Coordenacao() {
     return Array.from(mapaPorId.values());
   })();
 
+  const normalizarNomeMateria = useCallback((valor) => {
+    if (!valor) return '';
+    return String(valor)
+      .trim()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+  }, []);
+
+  const resolverNomeMateriaPorId = useCallback((materiaId) => {
+    if (materiaId == null || materiaId === '') return '';
+    const encontrada = listaMaterias.find(m => String(m.id) === String(materiaId));
+    return encontrada?.nome || '';
+  }, [listaMaterias]);
+
+  const haChoqueHorarioEmOutroPelotao = useCallback((
+    instrutorId,
+    dataStr,
+    diaStr,
+    horarioInicioStr,
+    horarioFimStr,
+    pelotaoAlvoId,
+    ignorarAulaId = null,
+    materiaIdAlvo = null
+  ) => {
+    if (!instrutorId || !pelotaoAlvoId) return null;
+
+    const instIdStr = String(instrutorId);
+    const pelotaoAlvoStr = String(pelotaoAlvoId);
+    const iniAlvo = tempoParaMinutos(horarioInicioStr);
+    const fimAlvo = tempoParaMinutos(horarioFimStr);
+    const dataAlvoObj = criarDataLocal(dataStr);
+    const dataAlvoIso = dataAlvoObj ? formatarDataISO(dataAlvoObj) : '';
+    const diaAlvoNorm = normalizarDiaSemana(
+      diaStr || (dataAlvoIso ? getDiaDaSemana(dataAlvoIso) : '')
+    );
+
+    const aulaConflitante = aulasCombinadas.find(aula => {
+      if (!aula || String(aula.status || '').toUpperCase() === 'FECHADA') return false;
+      if (ignorarAulaId != null && String(aula.id) === String(ignorarAulaId)) return false;
+
+      const aulaInstId = aula.instrutorId ?? aula.instrutor?.id ?? aula.instrutor?.usuarioId;
+      if (aulaInstId == null || String(aulaInstId) !== instIdStr) return false;
+
+      const aulaPelotaoId = aula.pelotaoId ?? aula.pelotao?.id;
+      if (aulaPelotaoId == null || String(aulaPelotaoId) === pelotaoAlvoStr) return false;
+
+      const aulaDataObj = criarDataLocal(aula.data);
+      const aulaDataIso = aulaDataObj ? formatarDataISO(aulaDataObj) : '';
+      const diaAulaNorm = normalizarDiaSemana(
+        aula.diaDaSemana || (aulaDataIso ? getDiaDaSemana(aulaDataIso) : '')
+      );
+
+      const mesmoDia = (dataAlvoIso && aulaDataIso)
+        ? dataAlvoIso === aulaDataIso
+        : (Boolean(diaAlvoNorm) && diaAlvoNorm === diaAulaNorm);
+
+      if (!mesmoDia) return false;
+
+      const iniExist = tempoParaMinutos(aula.horarioInicio);
+      const fimExist = tempoParaMinutos(aula.horarioFim);
+      return iniAlvo < fimExist && fimAlvo > iniExist;
+    });
+
+    if (!aulaConflitante) return null;
+
+    const nomePelotaoConflito =
+      aulaConflitante.pelotaoNome ||
+      aulaConflitante.pelotao?.nome ||
+      listaPelotoesGlobais.find(
+        p => String(p.id) === String(aulaConflitante.pelotaoId ?? aulaConflitante.pelotao?.id)
+      )?.nome ||
+      'outro pelotão';
+
+    const materiaExistenteId = aulaConflitante.materiaId ?? aulaConflitante.materia?.id;
+    const nomeMateriaExistente =
+      aulaConflitante.materiaNome ||
+      aulaConflitante.materia?.nome ||
+      resolverNomeMateriaPorId(materiaExistenteId);
+
+    const nomeMateriaAlvo = resolverNomeMateriaPorId(materiaIdAlvo);
+
+    const mesmaMateria =
+      (materiaIdAlvo != null && materiaIdAlvo !== '' && materiaExistenteId != null && String(materiaIdAlvo) === String(materiaExistenteId)) ||
+      (
+        Boolean(normalizarNomeMateria(nomeMateriaAlvo)) &&
+        normalizarNomeMateria(nomeMateriaAlvo) === normalizarNomeMateria(nomeMateriaExistente)
+      );
+
+    if (mesmaMateria) {
+      return {
+        tipo: 'confirmacao',
+        mensagem: 'Existe choque de horário! Você já pegou esse horário em outro pelotão para a mesma matéria, Tem certeza que deseja continuar?'
+      };
+    }
+
+    return {
+      tipo: 'bloqueio',
+      mensagem: `Choque de horário: este instrutor já possui aula de outra matéria neste horário no ${nomePelotaoConflito}.`
+    };
+  }, [aulasCombinadas, listaPelotoesGlobais, resolverNomeMateriaPorId, normalizarNomeMateria]);
+
   const aulasFiltradas = podeExibirTabelaQTS
     ? aulasCombinadas.filter(aula => {
         if (!aula.data) return false;
@@ -736,12 +898,34 @@ export default function Coordenacao() {
       }
     }
 
+    const dataFormatada = formatarDataParaJava(aula.data);
+    const diaCalculado = getDiaDaSemana(dataFormatada) || aula.diaDaSemana;
+    const pelotaoAlvoId = aula.pelotaoId ?? aula.pelotao?.id ?? parseInt(pelotaoAtivoFiltro, 10);
+
+    if (formEdicaoAula.modo === 'INSTRUTOR' && formEdicaoAula.instrutorId && formEdicaoAula.materiaId) {
+      const choqueEdicao = haChoqueHorarioEmOutroPelotao(
+        formEdicaoAula.instrutorId,
+        dataFormatada,
+        diaCalculado,
+        aula.horarioInicio,
+        aula.horarioFim,
+        pelotaoAlvoId,
+        aula.id,
+        formEdicaoAula.materiaId
+      );
+      if (choqueEdicao?.tipo === 'bloqueio') {
+        setMensagemCadastroAula(`Erro: ${choqueEdicao.mensagem}`);
+        return;
+      }
+      if (choqueEdicao?.tipo === 'confirmacao' && !window.confirm(choqueEdicao.mensagem)) {
+        return;
+      }
+    }
+
     setSalvandoEdicaoAula(true);
     setMensagemCadastroAula('Salvando alteração do QTS...');
 
     try {
-      const dataFormatada = formatarDataParaJava(aula.data);
-      const diaCalculado = getDiaDaSemana(dataFormatada) || aula.diaDaSemana;
       const diaFormatado = String(diaCalculado || '').toUpperCase() === 'SÁBADO'
         ? 'SÁBADO'
         : `${String(diaCalculado || '').toUpperCase()}-FEIRA`;
@@ -756,7 +940,7 @@ export default function Coordenacao() {
             diaDaSemana: diaFormatado,
             horarioInicio: aula.horarioInicio,
             horarioFim: aula.horarioFim,
-            pelotaoId: aula.pelotaoId ?? aula.pelotao?.id ?? parseInt(pelotaoAtivoFiltro, 10),
+            pelotaoId: pelotaoAlvoId,
             instrutorId: parseInt(formEdicaoAula.instrutorId, 10),
             materiaId: parseInt(formEdicaoAula.materiaId, 10),
             status: 'PREENCHIDA',
@@ -768,7 +952,7 @@ export default function Coordenacao() {
             diaDaSemana: diaFormatado,
             horarioInicio: aula.horarioInicio,
             horarioFim: aula.horarioFim,
-            pelotaoId: aula.pelotaoId ?? aula.pelotao?.id ?? parseInt(pelotaoAtivoFiltro, 10),
+            pelotaoId: pelotaoAlvoId,
             instrutorId: null,
             materiaId: null,
             status: qtsSemanaFechado ? 'FECHADA' : 'ABERTA',
@@ -848,8 +1032,8 @@ export default function Coordenacao() {
   };
 
   const handleConfirmarAssumirNaGrade = async (aula) => {
-    if (!instrutorPertenceAoPelotao) {
-      setMensagemCadastroAula('Erro: Você só pode assumir horários em pelotões vinculados ao seu perfil.');
+    if (!instrutorPertenceAoPelotao && minhasMaterias.length === 0) {
+      setMensagemCadastroAula('Erro: Você só pode assumir horários em pelotões vinculados ao seu perfil ou matéria.');
       return;
     }
     if (qtsSemanaFechado || String(aula?.status || '').toUpperCase() === 'FECHADA') {
@@ -869,7 +1053,28 @@ export default function Coordenacao() {
       setMensagemCadastroAula('Erro: Sessão inválida. Faça login novamente.');
       return;
     }
-    if (!window.confirm('Deseja confirmar e assumir este horário na grade?')) return;
+
+    const choqueAssumir = haChoqueHorarioEmOutroPelotao(
+      usuario.id,
+      aula.data,
+      getDiaDaSemana(aula.data),
+      aula.horarioInicio,
+      aula.horarioFim,
+      aula.pelotaoId ?? aula.pelotao?.id ?? pelotaoAtivoFiltro,
+      aula.id,
+      materiaEscolhidaNaGrade
+    );
+
+    if (choqueAssumir?.tipo === 'bloqueio') {
+      setMensagemCadastroAula(`Erro: ${choqueAssumir.mensagem}`);
+      return;
+    }
+
+    if (choqueAssumir?.tipo === 'confirmacao') {
+      if (!window.confirm(choqueAssumir.mensagem)) return;
+    } else if (!window.confirm('Deseja confirmar e assumir este horário na grade?')) {
+      return;
+    }
 
     setAssumindoAula(true);
     setMensagemCadastroAula('');
@@ -952,6 +1157,25 @@ export default function Coordenacao() {
       if (item.modo === 'INSTRUTOR') {
         if (!item.instrutorId || !item.materiaId) {
           setMensagemCadastroAula(`Erro: Selecione o Instrutor e a Matéria em ${item.dia} (${item.horarioPadrao}).`);
+          return;
+        }
+        const [inicio, fim] = item.horarioPadrao.split(' às ');
+        const dataFinal = item.data || calcularDataParaDiaDaSemana(dataAbertura, item.dia);
+        const choqueSlot = haChoqueHorarioEmOutroPelotao(
+          item.instrutorId,
+          dataFinal,
+          item.dia,
+          inicio,
+          fim,
+          pelotaoAbertura,
+          null,
+          item.materiaId
+        );
+        if (choqueSlot?.tipo === 'bloqueio') {
+          setMensagemCadastroAula(`Erro: ${choqueSlot.mensagem}`);
+          return;
+        }
+        if (choqueSlot?.tipo === 'confirmacao' && !window.confirm(choqueSlot.mensagem)) {
           return;
         }
       }
@@ -1182,7 +1406,7 @@ export default function Coordenacao() {
           fontWeight: 'bold',
           fontSize: '13px',
           color: cores.bgDark,
-          minWidth: '185px',
+          minWidth: '175px',
           textAlign: 'center'
         }}>
           {formatarDataBR(segundaSemana)} a {formatarDataBR(sabadoSemana)}
@@ -1238,19 +1462,19 @@ export default function Coordenacao() {
     <div className="coordenacao-page" style={{ minHeight: '100vh', backgroundColor: cores.bgDark, color: cores.texto, fontFamily: 'sans-serif' }}>
       <style>{`
         .coordenacao-page * { box-sizing: border-box; }
-        .coordenacao-main { max-width: 100%; width: 100%; margin: 0 auto; padding: 20px 14px 60px; display: flex; flex-direction: column; gap: 24px; }
-        .qts-folha-oficial { background-color: #ffffff; color: #000000; border: 1px solid #000000; padding: 10px 12px; width: 100%; }
-        .qts-topo-oficial { display: grid; grid-template-columns: 180px 1fr 180px; align-items: start; gap: 10px; margin-bottom: 8px; }
-        @media (max-width: 900px) { .qts-topo-oficial { grid-template-columns: 1fr; text-align: center; } }
-        .qts-visto-box { border: 1.5px solid #000000; padding: 5px 8px; font-size: 9.5px; line-height: 1.3; text-align: center; background-color: #ffffff; color: #000000; }
+        .coordenacao-main { max-width: 100%; width: 100%; margin: 0 auto; padding: 16px 10px 60px; display: flex; flex-direction: column; gap: 20px; }
+        .qts-scroll-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; border-radius: 6px; }
+        .qts-folha-oficial { background-color: #ffffff; color: #000000; border: 1px solid #000000; padding: 12px; min-width: 780px; width: 100%; }
+        .qts-topo-oficial { display: grid; grid-template-columns: 185px 1fr 185px; align-items: start; gap: 10px; margin-bottom: 10px; }
+        .qts-visto-box { border: 1.5px solid #000000; padding: 6px 8px; font-size: 9.5px; line-height: 1.3; text-align: center; background-color: #ffffff; color: #000000; }
         .qts-visto-linha { border-top: 1px solid #000000; margin-top: 14px; padding-top: 2px; font-size: 9.5px; font-weight: bold; }
-        .qts-titulo-oficial { text-align: center; line-height: 1.25; color: #000000; }
+        .qts-titulo-oficial { text-align: center; line-height: 1.3; color: #000000; }
         .qts-titulo-oficial div { font-weight: 800; font-size: 11.5px; text-transform: uppercase; }
-        .qts-table { width: 100%; border-collapse: collapse; table-layout: fixed; background-color: #ffffff; color: #000000; font-size: 10px; text-align: center; }
-        .qts-table th { border: 1px solid #000000; padding: 4px 3px; background-color: #d9d9d9; font-weight: 800; text-transform: uppercase; color: #000000; }
-        .qts-table td { border: 1px solid #000000; padding: 2px 3px; min-height: 46px; height: 46px; vertical-align: middle; color: #000000; background-color: #ffffff; word-wrap: break-word; overflow-wrap: anywhere; }
-        .qts-horario { font-weight: 700; background-color: #ffffff !important; color: #000000 !important; width: 105px; white-space: nowrap; }
-        .qts-rotina-row td { height: 18px !important; min-height: 18px !important; padding: 2px 6px !important; font-size: 9.5px; font-weight: 700; text-transform: uppercase; color: #000000 !important; }
+        .qts-table { width: 100%; border-collapse: collapse; background-color: #ffffff; color: #000000; font-size: 10.5px; text-align: center; }
+        .qts-table th { border: 1px solid #000000; padding: 5px 6px; background-color: #d9d9d9; font-weight: 800; text-transform: uppercase; color: #000000; min-width: 112px; white-space: nowrap; }
+        .qts-table td { border: 1px solid #000000; padding: 4px; min-height: 50px; height: auto; vertical-align: middle; color: #000000; background-color: #ffffff; word-break: normal; overflow-wrap: break-word; }
+        .qts-horario { font-weight: 700; background-color: #ffffff !important; color: #000000 !important; min-width: 96px; width: 96px; white-space: nowrap; }
+        .qts-rotina-row td { height: 22px !important; min-height: 22px !important; padding: 3px 6px !important; font-size: 9.5px; font-weight: 700; text-transform: uppercase; color: #000000 !important; }
         .qts-rotina-faixa, .qts-rotina-faixa td { background-color: #c6c6c6 !important; color: #000000 !important; }
         .qts-rotina-branca, .qts-rotina-branca td { background-color: #ffffff !important; color: #000000 !important; }
         .qts-card-aula {
@@ -1258,12 +1482,12 @@ export default function Coordenacao() {
           flex-direction: column;
           justify-content: center;
           align-items: center;
-          gap: 2px;
+          gap: 3px;
           width: 100%;
-          min-height: 36px;
-          padding: 2px 3px;
-          border-radius: 3px;
-          line-height: 1.15;
+          min-height: 40px;
+          padding: 4px 5px;
+          border-radius: 4px;
+          line-height: 1.2;
           text-align: center;
         }
         .qts-card-aula--minha {
@@ -1294,44 +1518,53 @@ export default function Coordenacao() {
         .qts-aula-aberta-clicavel .qts-card-aula--aberta:hover { background-color: #fde047; }
         .qts-celula-clicavel { cursor: pointer; }
         .qts-celula-clicavel:hover { background-color: #f8fafc !important; }
-        .qts-celula-marcada { background-color: #eff6ff !important; }
+        .qts-celula-marcada { background-color: #eff6ff !important; min-width: 155px; }
         .qts-card-aula--marcada {
           background-color: #dbeafe;
           border: 1.5px solid #1d4ed8;
           color: #111111;
+          gap: 5px;
+          padding: 6px;
         }
         .qts-rodape-oficial {
-          margin-top: 8px;
+          margin-top: 10px;
           color: #000000;
           font-size: 10px;
-          line-height: 1.3;
+          line-height: 1.35;
         }
         .qts-rodape-data {
           text-align: left;
-          padding-left: 24px;
-          margin-bottom: 4px;
+          padding-left: 16px;
+          margin-bottom: 6px;
         }
         .qts-rodape-assinatura {
           text-align: center;
         }
+        @media (max-width: 640px) {
+          .coordenacao-header { padding: 12px 14px !important; }
+          .coordenacao-header h1 { font-size: 15px !important; }
+          .coordenacao-section { padding: 14px 10px !important; }
+        }
         @media print {
           @page { size: A4 landscape; margin: 5mm; }
+          .qts-scroll-wrap { overflow: visible; }
+          .qts-folha-oficial { min-width: 0; }
         }
       `}</style>
 
-      <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px', padding: '14px 24px', backgroundImage: `linear-gradient(rgba(10, 30, 56, 0.88), rgba(10, 30, 56, 0.94)), url(${bgCadetes})`, backgroundSize: 'cover', backgroundPosition: 'center 25%', backgroundColor: cores.painel, borderBottom: `1px solid ${cores.borda}`, position: 'sticky', top: 0, zIndex: 10, flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-          <img src={brasaoApm} alt="Brasão da Academia" style={{ width: '46px', height: 'auto' }} />
+      <header className="coordenacao-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', padding: '14px 24px', backgroundImage: `linear-gradient(rgba(10, 30, 56, 0.88), rgba(10, 30, 56, 0.94)), url(${bgCadetes})`, backgroundSize: 'cover', backgroundPosition: 'center 25%', backgroundColor: cores.painel, borderBottom: `1px solid ${cores.borda}`, position: 'sticky', top: 0, zIndex: 10, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          <img src={brasaoApm} alt="Brasão da Academia" style={{ width: '42px', height: 'auto', flexShrink: 0 }} />
           <div>
             <h1 style={{ margin: 0, fontSize: '18px', color: cores.texto }}>Coordenação e Quadro de Trabalho Semanal</h1>
             <p style={{ margin: 0, fontSize: '11px', color: cores.textoMuted, textTransform: 'uppercase', letterSpacing: '1px' }}>Academia de Polícia Militar — Bahia</p>
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
           <button
             onClick={() => navigate('/painel')}
-            style={{ padding: '8px 14px', backgroundColor: cores.painelAlt, border: `1px solid ${cores.ouro}`, color: cores.ouro, borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', fontSize: '13px' }}
+            style={{ padding: '8px 14px', backgroundColor: cores.painelAlt, border: `1px solid ${cores.ouro}`, color: cores.ouro, borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', fontSize: '13px', whiteSpace: 'nowrap' }}
           >
             ← Voltar ao Painel
           </button>
@@ -1339,7 +1572,7 @@ export default function Coordenacao() {
       </header>
 
       <main className="coordenacao-main">
-        <section style={{ padding: '24px', backgroundColor: '#e2e8f0', border: `1px solid ${cores.borda}`, borderRadius: '10px', overflowX: 'auto' }}>
+        <section className="coordenacao-section" style={{ padding: '20px', backgroundColor: '#e2e8f0', border: `1px solid ${cores.borda}`, borderRadius: '10px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', borderBottom: `2px solid ${cores.bgDark}`, paddingBottom: '12px', marginBottom: '16px' }}>
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
@@ -1366,7 +1599,7 @@ export default function Coordenacao() {
                   ? ' Clique em um horário livre para abrir ou em um horário já preenchido para alterar em caso de imprevisto.'
                   : (qtsSemanaFechado
                     ? ' Este QTS foi fechado pela coordenação; não é mais possível pegar horários.'
-                    : (instrutorPertenceAoPelotao
+                    : ((instrutorPertenceAoPelotao || minhasMaterias.length > 0)
                       ? ' Clique em um horário disponível na grade para escolher sua matéria deste pelotão e assumir.'
                       : ' Selecione um pelotão vinculado ao seu perfil para assumir horários.'))}
               </p>
@@ -1382,7 +1615,7 @@ export default function Coordenacao() {
                     id="filtro-turma"
                     value={filtroTurma}
                     onChange={(e) => handleTrocarTurmaFiltro(e.target.value)}
-                    style={{ padding: '6px 10px', borderRadius: '4px', border: `1px solid ${cores.bgDark}`, backgroundColor: '#fff', color: cores.textoEscuro, fontSize: '12px', minWidth: '160px' }}
+                    style={{ padding: '6px 10px', borderRadius: '4px', border: `1px solid ${cores.bgDark}`, backgroundColor: '#fff', color: cores.textoEscuro, fontSize: '12px', minWidth: '150px' }}
                   >
                     <option value="">
                       {turmasDisponiveisParaSelecao.length > 0 ? 'Selecione a Turma...' : 'Nenhuma turma vinculada'}
@@ -1418,7 +1651,7 @@ export default function Coordenacao() {
                       backgroundColor: (filtroTurma || (isAdmin && pelotaoAbertura)) ? '#fff' : '#cbd5e1',
                       color: cores.textoEscuro,
                       fontSize: '12px',
-                      minWidth: '160px',
+                      minWidth: '150px',
                       cursor: (filtroTurma || (isAdmin && pelotaoAbertura)) ? 'pointer' : 'not-allowed'
                     }}
                   >
@@ -1434,14 +1667,14 @@ export default function Coordenacao() {
                 </div>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginLeft: 'auto' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginLeft: 'auto' }}>
                 {isAdmin && podeExibirTabelaQTS && (
                   <button
                     type="button"
                     onClick={handleFecharOuReabrirQTS}
                     disabled={alterandoStatusQts}
                     style={{
-                      padding: '7px 14px',
+                      padding: '7px 12px',
                       backgroundColor: qtsSemanaFechado ? '#15803d' : '#991b1b',
                       color: '#ffffff',
                       border: 'none',
@@ -1463,7 +1696,7 @@ export default function Coordenacao() {
                     onClick={handleGerarPdfQTS}
                     disabled={gerandoPdf}
                     style={{
-                      padding: '7px 14px',
+                      padding: '7px 12px',
                       backgroundColor: cores.bgDark,
                       color: cores.ouro,
                       border: `1px solid ${cores.bgDark}`,
@@ -1506,8 +1739,8 @@ export default function Coordenacao() {
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: '16px' }}>
                 {renderNavegadorSemana()}
 
-                <div style={{ display: 'flex', alignItems: 'flex-end', gap: '12px', flexWrap: 'wrap' }}>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', minWidth: '180px' }}>
+                <div style={{ display: 'flex', alignItems: 'flex-end', gap: '10px', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', minWidth: '170px' }}>
                     <label htmlFor="qts-pelotao-abertura" style={{ fontSize: '13px', color: '#334155', fontWeight: 'bold' }}>
                       Pelotão Alvo
                     </label>
@@ -1615,234 +1848,107 @@ export default function Coordenacao() {
               </p>
             </div>
           ) : (
-            <div className="qts-folha-oficial" ref={folhaQtsRef}>
-              <div className="qts-topo-oficial">
-                <div className="qts-visto-box">
-                  <div>VISTO EM ____/____/______</div>
-                  <div className="qts-visto-linha">Chefe da Divisão de Ensino</div>
+            <div className="qts-scroll-wrap">
+              <div className="qts-folha-oficial" ref={folhaQtsRef}>
+                <div className="qts-topo-oficial">
+                  <div className="qts-visto-box">
+                    <div>VISTO EM ____/____/______</div>
+                    <div className="qts-visto-linha">Chefe da Divisão de Ensino</div>
+                  </div>
+
+                  <div className="qts-titulo-oficial">
+                    <div>POLÍCIA MILITAR DA BAHIA</div>
+                    <div>ACADEMIA DE POLÍCIA MILITAR</div>
+                    <div>
+                      QUADRO DE TRABALHO SEMANAL – {formatarDiaMesOficial(segundaSemana)} a {formatarDiaMesOficial(sabadoSemana)} (SEMANA {numeroSemanaExibido})
+                    </div>
+                    <div>
+                      {nomePelotaoCabecalho ? `${nomePelotaoCabecalho} (${nomeTurmaCabecalho})` : nomeTurmaCabecalho}
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'none' }} aria-hidden="true" />
                 </div>
 
-                <div className="qts-titulo-oficial">
-                  <div>POLÍCIA MILITAR DA BAHIA</div>
-                  <div>ACADEMIA DE POLÍCIA MILITAR</div>
-                  <div>
-                    QUADRO DE TRABALHO SEMANAL – {formatarDiaMesOficial(segundaSemana)} a {formatarDiaMesOficial(sabadoSemana)} (SEMANA {numeroSemanaExibido})
-                  </div>
-                  <div>
-                    {nomePelotaoCabecalho ? `${nomePelotaoCabecalho} (${nomeTurmaCabecalho})` : nomeTurmaCabecalho}
-                  </div>
-                </div>
+                <table className="qts-table">
+                  <thead>
+                    <tr>
+                      <th className="qts-horario">HORÁRIOS/DIAS</th>
+                      {DIAS_SEMANA.map(dia => {
+                        const dataColuna = calcularDataParaDiaDaSemana(dataAbertura, dia);
+                        return (
+                          <th key={dia}>
+                            {formatarDiaMesOficial(dataColuna)}-{SUFIXO_ORDINAL_DIA[dia]}
+                          </th>
+                        );
+                      })}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {LINHAS_QTS_OFICIAL.map((linha, idxLinha) => {
+                      if (linha.tipo === 'rotina') {
+                        return (
+                          <tr
+                            key={`rotina-${idxLinha}`}
+                            className={`qts-rotina-row ${linha.faixaCinza ? 'qts-rotina-faixa' : 'qts-rotina-branca'}`}
+                          >
+                            <td className="qts-horario">{linha.horario}</td>
+                            <td colSpan={6}>{linha.titulo}</td>
+                          </tr>
+                        );
+                      }
 
-                <div style={{ display: 'none' }} aria-hidden="true" />
-              </div>
+                      const { horarioPadrao, rotuloHorario } = linha;
+                      const slotInicioMin = tempoParaMinutos(horarioPadrao.split(' às ')[0]);
+                      const slotFimMin = tempoParaMinutos(horarioPadrao.split(' às ')[1]);
 
-              <table className="qts-table">
-                <thead>
-                  <tr>
-                    <th className="qts-horario">HORÁRIOS/DIAS</th>
-                    {DIAS_SEMANA.map(dia => {
-                      const dataColuna = calcularDataParaDiaDaSemana(dataAbertura, dia);
                       return (
-                        <th key={dia}>
-                          {formatarDiaMesOficial(dataColuna)}-{SUFIXO_ORDINAL_DIA[dia]}
-                        </th>
-                      );
-                    })}
-                  </tr>
-                </thead>
-                <tbody>
-                  {LINHAS_QTS_OFICIAL.map((linha, idxLinha) => {
-                    if (linha.tipo === 'rotina') {
-                      return (
-                        <tr
-                          key={`rotina-${idxLinha}`}
-                          className={`qts-rotina-row ${linha.faixaCinza ? 'qts-rotina-faixa' : 'qts-rotina-branca'}`}
-                        >
-                          <td className="qts-horario">{linha.horario}</td>
-                          <td colSpan={6}>{linha.titulo}</td>
-                        </tr>
-                      );
-                    }
+                        <tr key={horarioPadrao}>
+                          <td className="qts-horario">{rotuloHorario}</td>
 
-                    const { horarioPadrao, rotuloHorario } = linha;
-                    const slotInicioMin = tempoParaMinutos(horarioPadrao.split(' às ')[0]);
-                    const slotFimMin = tempoParaMinutos(horarioPadrao.split(' às ')[1]);
+                          {DIAS_SEMANA.map(dia => {
+                            const chave = `${horarioPadrao}__${dia}`;
+                            const marcacao = celulasMarcadas[chave];
 
-                    return (
-                      <tr key={horarioPadrao}>
-                        <td className="qts-horario">{rotuloHorario}</td>
-
-                        {DIAS_SEMANA.map(dia => {
-                          const chave = `${horarioPadrao}__${dia}`;
-                          const marcacao = celulasMarcadas[chave];
-
-                          const aulaNesteSlot = aulasFiltradas.find(aula => {
-                            if (!aula.data) return false;
-                            if (getDiaDaSemana(aula.data) !== dia) return false;
-                            const aulaIniMin = tempoParaMinutos(aula.horarioInicio);
-                            const aulaFimMin = tempoParaMinutos(aula.horarioFim);
-                            return (slotInicioMin >= aulaIniMin && slotFimMin <= aulaFimMin);
-                          });
-
-                          const statusSlot = String(aulaNesteSlot?.status || '').toUpperCase();
-                          const instrucaoDefinida = aulaNesteSlot?.instrucaoAvulsa
-                            ? String(aulaNesteSlot.instrucaoAvulsa).trim()
-                            : '';
-                          const temInstrucaoDefinida = Boolean(instrucaoDefinida);
-                          const slotBloqueadoPorFechamento =
-                            qtsSemanaFechado || statusSlot === 'FECHADA';
-
-                          const podeInstrutorAssumir = Boolean(
-                            aulaNesteSlot &&
-                            !isAdmin &&
-                            instrutorPertenceAoPelotao &&
-                            statusSlot === 'ABERTA' &&
-                            !temInstrucaoDefinida &&
-                            !slotBloqueadoPorFechamento
-                          );
-
-                          const estaEditandoEstaAula = Boolean(
-                            isAdmin && aulaNesteSlot && aulaEmEdicaoChave === chave
-                          );
-
-                          let conteudo = '-';
-                          let classeCelula =
-                            isAdmin && !aulaNesteSlot && !qtsSemanaFechado
-                              ? 'qts-celula-clicavel'
-                              : (isAdmin && aulaNesteSlot ? 'qts-celula-clicavel' : '');
-
-                          if (marcacao && !aulaNesteSlot) {
-                            classeCelula = 'qts-celula-marcada';
-                            const modoMarcacao = marcacao.modo || 'INSTRUCAO';
-                            const materiasDisponiveisMarcacao = getMateriasDoInstrutor(marcacao.instrutorId, {
-                              pelotaoId: pelotaoAtivoFiltro
+                            const aulaNesteSlot = aulasFiltradas.find(aula => {
+                              if (!aula.data) return false;
+                              if (getDiaDaSemana(aula.data) !== dia) return false;
+                              const aulaIniMin = tempoParaMinutos(aula.horarioInicio);
+                              const aulaFimMin = tempoParaMinutos(aula.horarioFim);
+                              return (slotInicioMin >= aulaIniMin && slotFimMin <= aulaFimMin);
                             });
 
-                            conteudo = (
-                              <div
-                                className="qts-card-aula qts-card-aula--marcada"
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', fontSize: '9.5px', fontWeight: 'bold', gap: '4px' }}>
-                                  <select
-                                    value={modoMarcacao}
-                                    onChange={(e) => atualizarCampoMarcacao(chave, {
-                                      modo: e.target.value,
-                                      ...(e.target.value === 'INSTRUCAO' ? { instrutorId: '', materiaId: '' } : { nomeInstrucao: '' })
-                                    })}
-                                    aria-label={`Tipo de lançamento em ${dia} às ${horarioPadrao}`}
-                                    style={{
-                                      padding: '1px 3px',
-                                      fontSize: '9px',
-                                      border: '1px solid #1d4ed8',
-                                      borderRadius: '2px',
-                                      backgroundColor: '#fff',
-                                      color: '#111111',
-                                      fontWeight: 'bold'
-                                    }}
-                                  >
-                                    <option value="INSTRUCAO">Instrução</option>
-                                    <option value="INSTRUTOR">Instrutor/Matéria</option>
-                                  </select>
+                            const statusSlot = String(aulaNesteSlot?.status || '').toUpperCase();
+                            const instrucaoDefinida = aulaNesteSlot?.instrucaoAvulsa
+                              ? String(aulaNesteSlot.instrucaoAvulsa).trim()
+                              : '';
+                            const temInstrucaoDefinida = Boolean(instrucaoDefinida);
+                            const slotBloqueadoPorFechamento =
+                              qtsSemanaFechado || statusSlot === 'FECHADA';
 
-                                  <button
-                                    type="button"
-                                    onClick={() => toggleCelulaQTS(horarioPadrao, dia)}
-                                    style={{ background: 'none', border: 'none', color: '#991b1b', fontWeight: 'bold', cursor: 'pointer', padding: '0 2px', fontSize: '11px' }}
-                                    title="Desmarcar horário"
-                                  >
-                                    ✕
-                                  </button>
-                                </div>
-
-                                {modoMarcacao === 'INSTRUTOR' ? (
-                                  <>
-                                    <select
-                                      value={marcacao.instrutorId || ''}
-                                      onChange={(e) => {
-                                        const novoInstrutorId = e.target.value;
-                                        const mats = getMateriasDoInstrutor(novoInstrutorId, {
-                                          pelotaoId: pelotaoAtivoFiltro
-                                        });
-                                        atualizarCampoMarcacao(chave, {
-                                          instrutorId: novoInstrutorId,
-                                          materiaId: mats.length === 1 ? String(mats[0].id) : ''
-                                        });
-                                      }}
-                                      aria-label={`Selecionar instrutor em ${dia} às ${horarioPadrao}`}
-                                      style={{
-                                        width: '100%',
-                                        padding: '2px 3px',
-                                        fontSize: '9.5px',
-                                        border: '1px solid #1d4ed8',
-                                        borderRadius: '2px',
-                                        backgroundColor: '#fff',
-                                        color: '#111111'
-                                      }}
-                                    >
-                                      <option value="">Instrutor...</option>
-                                      {listaInstrutores.map(inst => (
-                                        <option key={inst.id} value={inst.id}>
-                                          {inst.nomeGuerra || inst.nome}
-                                        </option>
-                                      ))}
-                                    </select>
-
-                                    <select
-                                      value={marcacao.materiaId || ''}
-                                      onChange={(e) => atualizarCampoMarcacao(chave, {
-                                        materiaId: e.target.value
-                                      })}
-                                      disabled={!marcacao.instrutorId}
-                                      aria-label={`Selecionar matéria em ${dia} às ${horarioPadrao}`}
-                                      style={{
-                                        width: '100%',
-                                        padding: '2px 3px',
-                                        fontSize: '9.5px',
-                                        border: '1px solid #1d4ed8',
-                                        borderRadius: '2px',
-                                        backgroundColor: marcacao.instrutorId ? '#fff' : '#e2e8f0',
-                                        color: '#111111'
-                                      }}
-                                    >
-                                      <option value="">
-                                        {!marcacao.instrutorId
-                                          ? 'Escolha instrutor'
-                                          : materiasDisponiveisMarcacao.length === 0
-                                            ? 'Sem matéria vinculada'
-                                            : 'Matéria...'}
-                                      </option>
-                                      {materiasDisponiveisMarcacao.map(mat => (
-                                        <option key={mat.id} value={mat.id}>
-                                          {mat.nome}
-                                        </option>
-                                      ))}
-                                    </select>
-                                  </>
-                                ) : (
-                                  <input
-                                    type="text"
-                                    placeholder="Nome da instrução..."
-                                    value={marcacao.nomeInstrucao}
-                                    onChange={(e) => atualizarCampoMarcacao(chave, { nomeInstrucao: e.target.value })}
-                                    aria-label={`Nome da instrução em ${dia} às ${horarioPadrao}`}
-                                    style={{
-                                      width: '100%',
-                                      padding: '3px 5px',
-                                      fontSize: '10px',
-                                      border: '1px solid #1d4ed8',
-                                      borderRadius: '3px',
-                                      backgroundColor: '#fff',
-                                      color: '#111111'
-                                    }}
-                                  />
-                                )}
-                              </div>
+                            const podeInstrutorAssumir = Boolean(
+                              aulaNesteSlot &&
+                              (!isAdmin || minhasMaterias.length > 0) &&
+                              (instrutorPertenceAoPelotao || minhasMaterias.length > 0) &&
+                              statusSlot === 'ABERTA' &&
+                              !temInstrucaoDefinida &&
+                              !slotBloqueadoPorFechamento
                             );
-                          } else if (aulaNesteSlot) {
-                            if (estaEditandoEstaAula) {
+
+                            const estaEditandoEstaAula = Boolean(
+                              isAdmin && aulaNesteSlot && aulaEmEdicaoChave === chave
+                            );
+
+                            let conteudo = '-';
+                            let classeCelula =
+                              isAdmin && !aulaNesteSlot && !qtsSemanaFechado
+                                ? 'qts-celula-clicavel'
+                                : (isAdmin && aulaNesteSlot ? 'qts-celula-clicavel' : '');
+
+                            if (marcacao && !aulaNesteSlot) {
                               classeCelula = 'qts-celula-marcada';
-                              const materiasEdicao = getMateriasDoInstrutor(formEdicaoAula.instrutorId, {
+                              const modoMarcacao = marcacao.modo || 'INSTRUCAO';
+                              const materiasDisponiveisMarcacao = getMateriasDoInstrutor(marcacao.instrutorId, {
                                 pelotaoId: pelotaoAtivoFiltro
                               });
 
@@ -1853,61 +1959,59 @@ export default function Coordenacao() {
                                 >
                                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', fontSize: '9.5px', fontWeight: 'bold', gap: '4px' }}>
                                     <select
-                                      value={formEdicaoAula.modo}
-                                      onChange={(e) => setFormEdicaoAula(prev => ({
-                                        ...prev,
+                                      value={modoMarcacao}
+                                      onChange={(e) => atualizarCampoMarcacao(chave, {
                                         modo: e.target.value,
-                                        ...(e.target.value === 'INSTRUCAO'
-                                          ? { instrutorId: '', materiaId: '' }
-                                          : { nomeInstrucao: '' })
-                                      }))}
-                                      aria-label={`Modo de alteração em ${dia} às ${horarioPadrao}`}
+                                        ...(e.target.value === 'INSTRUCAO' ? { instrutorId: '', materiaId: '' } : { nomeInstrucao: '' })
+                                      })}
+                                      aria-label={`Tipo de lançamento em ${dia} às ${horarioPadrao}`}
                                       style={{
-                                        padding: '1px 3px',
-                                        fontSize: '9px',
+                                        flex: 1,
+                                        minWidth: 0,
+                                        padding: '2px 4px',
+                                        fontSize: '9.5px',
                                         border: '1px solid #1d4ed8',
-                                        borderRadius: '2px',
+                                        borderRadius: '3px',
                                         backgroundColor: '#fff',
                                         color: '#111111',
                                         fontWeight: 'bold'
                                       }}
                                     >
-                                      <option value="INSTRUTOR">Instrutor/Matéria</option>
                                       <option value="INSTRUCAO">Instrução</option>
+                                      <option value="INSTRUTOR">Instrutor/Matéria</option>
                                     </select>
 
                                     <button
                                       type="button"
-                                      onClick={() => setAulaEmEdicaoChave(null)}
-                                      style={{ background: 'none', border: 'none', color: '#991b1b', fontWeight: 'bold', cursor: 'pointer', padding: '0 2px', fontSize: '11px' }}
-                                      title="Cancelar alteração"
+                                      onClick={() => toggleCelulaQTS(horarioPadrao, dia)}
+                                      style={{ background: 'none', border: 'none', color: '#991b1b', fontWeight: 'bold', cursor: 'pointer', padding: '0 3px', fontSize: '12px', flexShrink: 0 }}
+                                      title="Desmarcar horário"
                                     >
                                       ✕
                                     </button>
                                   </div>
 
-                                  {formEdicaoAula.modo === 'INSTRUTOR' ? (
+                                  {modoMarcacao === 'INSTRUTOR' ? (
                                     <>
                                       <select
-                                        value={formEdicaoAula.instrutorId}
+                                        value={marcacao.instrutorId || ''}
                                         onChange={(e) => {
-                                          const novoInstId = e.target.value;
-                                          const mats = getMateriasDoInstrutor(novoInstId, {
+                                          const novoInstrutorId = e.target.value;
+                                          const mats = getMateriasDoInstrutor(novoInstrutorId, {
                                             pelotaoId: pelotaoAtivoFiltro
                                           });
-                                          setFormEdicaoAula(prev => ({
-                                            ...prev,
-                                            instrutorId: novoInstId,
+                                          atualizarCampoMarcacao(chave, {
+                                            instrutorId: novoInstrutorId,
                                             materiaId: mats.length === 1 ? String(mats[0].id) : ''
-                                          }));
+                                          });
                                         }}
-                                        aria-label={`Alterar instrutor em ${dia} às ${horarioPadrao}`}
+                                        aria-label={`Selecionar instrutor em ${dia} às ${horarioPadrao}`}
                                         style={{
                                           width: '100%',
-                                          padding: '2px 3px',
+                                          padding: '3px 4px',
                                           fontSize: '9.5px',
                                           border: '1px solid #1d4ed8',
-                                          borderRadius: '2px',
+                                          borderRadius: '3px',
                                           backgroundColor: '#fff',
                                           color: '#111111'
                                         }}
@@ -1921,31 +2025,30 @@ export default function Coordenacao() {
                                       </select>
 
                                       <select
-                                        value={formEdicaoAula.materiaId}
-                                        onChange={(e) => setFormEdicaoAula(prev => ({
-                                          ...prev,
+                                        value={marcacao.materiaId || ''}
+                                        onChange={(e) => atualizarCampoMarcacao(chave, {
                                           materiaId: e.target.value
-                                        }))}
-                                        disabled={!formEdicaoAula.instrutorId}
-                                        aria-label={`Alterar matéria em ${dia} às ${horarioPadrao}`}
+                                        })}
+                                        disabled={!marcacao.instrutorId}
+                                        aria-label={`Selecionar matéria em ${dia} às ${horarioPadrao}`}
                                         style={{
                                           width: '100%',
-                                          padding: '2px 3px',
+                                          padding: '3px 4px',
                                           fontSize: '9.5px',
                                           border: '1px solid #1d4ed8',
-                                          borderRadius: '2px',
-                                          backgroundColor: formEdicaoAula.instrutorId ? '#fff' : '#e2e8f0',
+                                          borderRadius: '3px',
+                                          backgroundColor: marcacao.instrutorId ? '#fff' : '#e2e8f0',
                                           color: '#111111'
                                         }}
                                       >
                                         <option value="">
-                                          {!formEdicaoAula.instrutorId
+                                          {!marcacao.instrutorId
                                             ? 'Escolha instrutor'
-                                            : materiasEdicao.length === 0
+                                            : materiasDisponiveisMarcacao.length === 0
                                               ? 'Sem matéria vinculada'
                                               : 'Matéria...'}
                                         </option>
-                                        {materiasEdicao.map(mat => (
+                                        {materiasDisponiveisMarcacao.map(mat => (
                                           <option key={mat.id} value={mat.id}>
                                             {mat.nome}
                                           </option>
@@ -1956,15 +2059,12 @@ export default function Coordenacao() {
                                     <input
                                       type="text"
                                       placeholder="Nome da instrução..."
-                                      value={formEdicaoAula.nomeInstrucao}
-                                      onChange={(e) => setFormEdicaoAula(prev => ({
-                                        ...prev,
-                                        nomeInstrucao: e.target.value
-                                      }))}
-                                      aria-label={`Alterar instrução em ${dia} às ${horarioPadrao}`}
+                                      value={marcacao.nomeInstrucao}
+                                      onChange={(e) => atualizarCampoMarcacao(chave, { nomeInstrucao: e.target.value })}
+                                      aria-label={`Nome da instrução em ${dia} às ${horarioPadrao}`}
                                       style={{
                                         width: '100%',
-                                        padding: '3px 5px',
+                                        padding: '4px 6px',
                                         fontSize: '10px',
                                         border: '1px solid #1d4ed8',
                                         borderRadius: '3px',
@@ -1973,224 +2073,363 @@ export default function Coordenacao() {
                                       }}
                                     />
                                   )}
-
-                                  <button
-                                    type="button"
-                                    disabled={salvandoEdicaoAula}
-                                    onClick={() => handleSalvarEdicaoAulaCoordenador(aulaNesteSlot)}
-                                    style={{
-                                      width: '100%',
-                                      padding: '2px 6px',
-                                      fontSize: '9.5px',
-                                      fontWeight: 'bold',
-                                      backgroundColor: '#15803d',
-                                      color: '#fff',
-                                      border: 'none',
-                                      borderRadius: '3px',
-                                      cursor: salvandoEdicaoAula ? 'wait' : 'pointer'
-                                    }}
-                                  >
-                                    {salvandoEdicaoAula ? 'Salvando...' : 'Salvar'}
-                                  </button>
                                 </div>
                               );
-                            } else {
-                              const temInstrutorVinculado =
-                                aulaNesteSlot.instrutorId != null ||
-                                Boolean(aulaNesteSlot.instrutor?.id) ||
-                                Boolean(aulaNesteSlot.instrutorNome);
+                            } else if (aulaNesteSlot) {
+                              if (estaEditandoEstaAula) {
+                                classeCelula = 'qts-celula-marcada';
+                                const materiasEdicao = getMateriasDoInstrutor(formEdicaoAula.instrutorId, {
+                                  pelotaoId: pelotaoAtivoFiltro
+                                });
 
-                              if ((statusSlot === 'ABERTA' || statusSlot === 'FECHADA') && !temInstrucaoDefinida && !temInstrutorVinculado) {
-                                if (slotBloqueadoPorFechamento) {
-                                  conteudo = (
-                                    <div className="qts-card-aula qts-card-aula--fechada">
-                                      <span style={{ fontSize: '9.5px' }}>HORÁRIO NÃO PREENCHIDO</span>
-                                      <span style={{ fontSize: '8.5px' }}>QTS Fechado</span>
-                                    </div>
-                                  );
-                                } else {
-                                  const tituloAberta = 'HORÁRIO DISPONÍVEL';
-                                  const estaAssumindoEsteSlot = podeInstrutorAssumir && slotAssumindoChave === chave;
-                                  if (podeInstrutorAssumir) {
-                                    classeCelula = 'qts-aula-aberta-clicavel';
-                                  }
-
-                                  if (estaAssumindoEsteSlot) {
-                                    conteudo = (
-                                      <div
-                                        className="qts-card-aula qts-card-aula--aberta"
-                                        onClick={(e) => e.stopPropagation()}
-                                      >
-                                        <div style={{ fontSize: '9.5px', fontWeight: 'bold' }}>{tituloAberta}</div>
-                                        {minhasMaterias.length > 0 ? (
-                                          <>
-                                            <select
-                                              value={materiaEscolhidaNaGrade}
-                                              onChange={(e) => setMateriaEscolhidaNaGrade(e.target.value)}
-                                              aria-label={`Selecionar matéria para ${dia} às ${horarioPadrao}`}
-                                              style={{
-                                                width: '100%',
-                                                padding: '2px 4px',
-                                                fontSize: '9.5px',
-                                                border: '1px solid #111',
-                                                borderRadius: '3px',
-                                                backgroundColor: '#fff',
-                                                color: '#111'
-                                              }}
-                                            >
-                                              <option value="">Escolha a matéria...</option>
-                                              {minhasMaterias.map(m => (
-                                                <option key={m.id} value={m.id}>{m.nome}</option>
-                                              ))}
-                                            </select>
-                                            <div style={{ display: 'flex', gap: '4px', justifyContent: 'center' }}>
-                                              <button
-                                                type="button"
-                                                disabled={assumindoAula}
-                                                onClick={() => handleConfirmarAssumirNaGrade(aulaNesteSlot)}
-                                                style={{
-                                                  padding: '2px 6px',
-                                                  fontSize: '9.5px',
-                                                  fontWeight: 'bold',
-                                                  backgroundColor: '#15803d',
-                                                  color: '#fff',
-                                                  border: 'none',
-                                                  borderRadius: '3px',
-                                                  cursor: 'pointer'
-                                                }}
-                                              >
-                                                {assumindoAula ? '...' : 'Assumir'}
-                                              </button>
-                                              <button
-                                                type="button"
-                                                onClick={() => {
-                                                  setSlotAssumindoChave(null);
-                                                  setMateriaEscolhidaNaGrade('');
-                                                }}
-                                                style={{
-                                                  padding: '2px 6px',
-                                                  fontSize: '9.5px',
-                                                  fontWeight: 'bold',
-                                                  backgroundColor: '#e2e8f0',
-                                                  color: '#111',
-                                                  border: '1px solid #64748b',
-                                                  borderRadius: '3px',
-                                                  cursor: 'pointer'
-                                                }}
-                                              >
-                                                Cancelar
-                                              </button>
-                                            </div>
-                                          </>
-                                        ) : (
-                                          <div style={{ fontSize: '8.5px', color: '#991b1b' }}>
-                                            Sem matéria vinculada a este pelotão
-                                          </div>
-                                        )}
-                                      </div>
-                                    );
-                                  } else {
-                                    conteudo = (
-                                      <div className="qts-card-aula qts-card-aula--aberta">
-                                        <span style={{ fontSize: '10px' }}>{tituloAberta}</span>
-                                        {podeInstrutorAssumir && (
-                                          <span style={{ fontSize: '8.5px', color: '#854d0e' }}>Clique para pegar</span>
-                                        )}
-                                      </div>
-                                    );
-                                  }
-                                }
-                              } else if ((statusSlot === 'ABERTA' || statusSlot === 'FECHADA') && temInstrucaoDefinida && !temInstrutorVinculado) {
                                 conteudo = (
-                                  <div className="qts-card-aula qts-card-aula--outra">
-                                    <span style={{ fontWeight: 'bold', fontSize: '9.5px', textTransform: 'uppercase' }}>
-                                      {instrucaoDefinida.toUpperCase()}
-                                    </span>
+                                  <div
+                                    className="qts-card-aula qts-card-aula--marcada"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', fontSize: '9.5px', fontWeight: 'bold', gap: '4px' }}>
+                                      <select
+                                        value={formEdicaoAula.modo}
+                                        onChange={(e) => setFormEdicaoAula(prev => ({
+                                          ...prev,
+                                          modo: e.target.value,
+                                          ...(e.target.value === 'INSTRUCAO'
+                                            ? { instrutorId: '', materiaId: '' }
+                                            : { nomeInstrucao: '' })
+                                        }))}
+                                        aria-label={`Modo de alteração em ${dia} às ${horarioPadrao}`}
+                                        style={{
+                                          flex: 1,
+                                          minWidth: 0,
+                                          padding: '2px 4px',
+                                          fontSize: '9.5px',
+                                          border: '1px solid #1d4ed8',
+                                          borderRadius: '3px',
+                                          backgroundColor: '#fff',
+                                          color: '#111111',
+                                          fontWeight: 'bold'
+                                        }}
+                                      >
+                                        <option value="INSTRUTOR">Instrutor/Matéria</option>
+                                        <option value="INSTRUCAO">Instrução</option>
+                                      </select>
+
+                                      <button
+                                        type="button"
+                                        onClick={() => setAulaEmEdicaoChave(null)}
+                                        style={{ background: 'none', border: 'none', color: '#991b1b', fontWeight: 'bold', cursor: 'pointer', padding: '0 3px', fontSize: '12px', flexShrink: 0 }}
+                                        title="Cancelar alteração"
+                                      >
+                                        ✕
+                                      </button>
+                                    </div>
+
+                                    {formEdicaoAula.modo === 'INSTRUTOR' ? (
+                                      <>
+                                        <select
+                                          value={formEdicaoAula.instrutorId}
+                                          onChange={(e) => {
+                                            const novoInstId = e.target.value;
+                                            const mats = getMateriasDoInstrutor(novoInstId, {
+                                              pelotaoId: pelotaoAtivoFiltro
+                                            });
+                                            setFormEdicaoAula(prev => ({
+                                              ...prev,
+                                              instrutorId: novoInstId,
+                                              materiaId: mats.length === 1 ? String(mats[0].id) : ''
+                                            }));
+                                          }}
+                                          aria-label={`Alterar instrutor em ${dia} às ${horarioPadrao}`}
+                                          style={{
+                                            width: '100%',
+                                            padding: '3px 4px',
+                                            fontSize: '9.5px',
+                                            border: '1px solid #1d4ed8',
+                                            borderRadius: '3px',
+                                            backgroundColor: '#fff',
+                                            color: '#111111'
+                                          }}
+                                        >
+                                          <option value="">Instrutor...</option>
+                                          {listaInstrutores.map(inst => (
+                                            <option key={inst.id} value={inst.id}>
+                                              {inst.nomeGuerra || inst.nome}
+                                            </option>
+                                          ))}
+                                        </select>
+
+                                        <select
+                                          value={formEdicaoAula.materiaId}
+                                          onChange={(e) => setFormEdicaoAula(prev => ({
+                                            ...prev,
+                                            materiaId: e.target.value
+                                          }))}
+                                          disabled={!formEdicaoAula.instrutorId}
+                                          aria-label={`Alterar matéria em ${dia} às ${horarioPadrao}`}
+                                          style={{
+                                            width: '100%',
+                                            padding: '3px 4px',
+                                            fontSize: '9.5px',
+                                            border: '1px solid #1d4ed8',
+                                            borderRadius: '3px',
+                                            backgroundColor: formEdicaoAula.instrutorId ? '#fff' : '#e2e8f0',
+                                            color: '#111111'
+                                          }}
+                                        >
+                                          <option value="">
+                                            {!formEdicaoAula.instrutorId
+                                              ? 'Escolha instrutor'
+                                              : materiasEdicao.length === 0
+                                                ? 'Sem matéria vinculada'
+                                                : 'Matéria...'}
+                                          </option>
+                                          {materiasEdicao.map(mat => (
+                                            <option key={mat.id} value={mat.id}>
+                                              {mat.nome}
+                                            </option>
+                                          ))}
+                                        </select>
+                                      </>
+                                    ) : (
+                                      <input
+                                        type="text"
+                                        placeholder="Nome da instrução..."
+                                        value={formEdicaoAula.nomeInstrucao}
+                                        onChange={(e) => setFormEdicaoAula(prev => ({
+                                          ...prev,
+                                          nomeInstrucao: e.target.value
+                                        }))}
+                                        aria-label={`Alterar instrução em ${dia} às ${horarioPadrao}`}
+                                        style={{
+                                          width: '100%',
+                                          padding: '4px 6px',
+                                          fontSize: '10px',
+                                          border: '1px solid #1d4ed8',
+                                          borderRadius: '3px',
+                                          backgroundColor: '#fff',
+                                          color: '#111111'
+                                        }}
+                                      />
+                                    )}
+
+                                    <button
+                                      type="button"
+                                      disabled={salvandoEdicaoAula}
+                                      onClick={() => handleSalvarEdicaoAulaCoordenador(aulaNesteSlot)}
+                                      style={{
+                                        width: '100%',
+                                        padding: '4px 8px',
+                                        fontSize: '10px',
+                                        fontWeight: 'bold',
+                                        backgroundColor: '#15803d',
+                                        color: '#fff',
+                                        border: 'none',
+                                        borderRadius: '3px',
+                                        cursor: salvandoEdicaoAula ? 'wait' : 'pointer'
+                                      }}
+                                    >
+                                      {salvandoEdicaoAula ? 'Salvando...' : 'Salvar'}
+                                    </button>
                                   </div>
                                 );
                               } else {
-                                const instrutorIdResolvido = aulaNesteSlot.instrutorId ?? aulaNesteSlot.instrutor?.id;
-                                const materiaIdResolvido = aulaNesteSlot.materiaId ?? aulaNesteSlot.materia?.id;
-                                const ehMinhaAula = instrutorIdResolvido != null && String(instrutorIdResolvido) === String(usuario?.id);
+                                const temInstrutorVinculado =
+                                  aulaNesteSlot.instrutorId != null ||
+                                  Boolean(aulaNesteSlot.instrutor?.id) ||
+                                  Boolean(aulaNesteSlot.instrutorNome);
 
-                                const materiaEncontrada = listaMaterias.find(
-                                  m => materiaIdResolvido != null && String(m.id) === String(materiaIdResolvido)
-                                );
-                                const instrutorEncontrado = listaInstrutores.find(
-                                  i => instrutorIdResolvido != null && String(i.id) === String(instrutorIdResolvido)
-                                );
+                                if ((statusSlot === 'ABERTA' || statusSlot === 'FECHADA') && !temInstrucaoDefinida && !temInstrutorVinculado) {
+                                  if (slotBloqueadoPorFechamento) {
+                                    conteudo = (
+                                      <div className="qts-card-aula qts-card-aula--fechada">
+                                        <span style={{ fontSize: '9.5px' }}>HORÁRIO NÃO PREENCHIDO</span>
+                                        <span style={{ fontSize: '8.5px' }}>QTS Fechado</span>
+                                      </div>
+                                    );
+                                  } else {
+                                    const tituloAberta = 'HORÁRIO DISPONÍVEL';
+                                    const estaAssumindoEsteSlot = podeInstrutorAssumir && slotAssumindoChave === chave;
+                                    if (podeInstrutorAssumir) {
+                                      classeCelula = 'qts-aula-aberta-clicavel';
+                                    }
 
-                                const nomeMateria =
-                                  aulaNesteSlot.instrucaoAvulsa ||
-                                  aulaNesteSlot.materiaNome ||
-                                  aulaNesteSlot.materia?.nome ||
-                                  materiaEncontrada?.nome ||
-                                  '';
-
-                                const nomeInstrutor =
-                                  aulaNesteSlot.instrutorNome ||
-                                  aulaNesteSlot.instrutor?.nomeGuerra ||
-                                  aulaNesteSlot.instrutor?.nome ||
-                                  instrutorEncontrado?.nomeGuerra ||
-                                  instrutorEncontrado?.nome ||
-                                  (ehMinhaAula ? (usuario?.nomeGuerra || usuario?.nome) : '') ||
-                                  (instrutorIdResolvido != null ? `Instrutor ${instrutorIdResolvido}` : '');
-
-                                const classeCard = ehMinhaAula || !isAdmin ? 'qts-card-aula--minha' : 'qts-card-aula--outra';
-
-                                conteudo = (
-                                  <div className={`qts-card-aula ${classeCard}`}>
-                                    {nomeMateria && (
+                                    if (estaAssumindoEsteSlot) {
+                                      conteudo = (
+                                        <div
+                                          className="qts-card-aula qts-card-aula--aberta"
+                                          onClick={(e) => e.stopPropagation()}
+                                        >
+                                          <div style={{ fontSize: '9.5px', fontWeight: 'bold' }}>{tituloAberta}</div>
+                                          {minhasMaterias.length > 0 ? (
+                                            <>
+                                              <select
+                                                value={materiaEscolhidaNaGrade}
+                                                onChange={(e) => setMateriaEscolhidaNaGrade(e.target.value)}
+                                                aria-label={`Selecionar matéria para ${dia} às ${horarioPadrao}`}
+                                                style={{
+                                                  width: '100%',
+                                                  padding: '3px 4px',
+                                                  fontSize: '9.5px',
+                                                  border: '1px solid #111',
+                                                  borderRadius: '3px',
+                                                  backgroundColor: '#fff',
+                                                  color: '#111'
+                                                }}
+                                              >
+                                                <option value="">Escolha a matéria...</option>
+                                                {minhasMaterias.map(m => (
+                                                  <option key={m.id} value={m.id}>{m.nome}</option>
+                                                ))}
+                                              </select>
+                                              <div style={{ display: 'flex', gap: '4px', justifyContent: 'center', flexWrap: 'wrap' }}>
+                                                <button
+                                                  type="button"
+                                                  disabled={assumindoAula}
+                                                  onClick={() => handleConfirmarAssumirNaGrade(aulaNesteSlot)}
+                                                  style={{
+                                                    padding: '3px 8px',
+                                                    fontSize: '9.5px',
+                                                    fontWeight: 'bold',
+                                                    backgroundColor: '#15803d',
+                                                    color: '#fff',
+                                                    border: 'none',
+                                                    borderRadius: '3px',
+                                                    cursor: 'pointer'
+                                                  }}
+                                                >
+                                                  {assumindoAula ? '...' : 'Assumir'}
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => {
+                                                    setSlotAssumindoChave(null);
+                                                    setMateriaEscolhidaNaGrade('');
+                                                  }}
+                                                  style={{
+                                                    padding: '3px 8px',
+                                                    fontSize: '9.5px',
+                                                    fontWeight: 'bold',
+                                                    backgroundColor: '#e2e8f0',
+                                                    color: '#111',
+                                                    border: '1px solid #64748b',
+                                                    borderRadius: '3px',
+                                                    cursor: 'pointer'
+                                                  }}
+                                                >
+                                                  Cancelar
+                                                </button>
+                                              </div>
+                                            </>
+                                          ) : (
+                                            <div style={{ fontSize: '8.5px', color: '#991b1b' }}>
+                                              Sem matéria vinculada a este pelotão
+                                            </div>
+                                          )}
+                                        </div>
+                                      );
+                                    } else {
+                                      conteudo = (
+                                        <div className="qts-card-aula qts-card-aula--aberta">
+                                          <span style={{ fontSize: '9.5px' }}>{tituloAberta}</span>
+                                          {podeInstrutorAssumir && (
+                                            <span style={{ fontSize: '8.5px', color: '#854d0e' }}>Clique para pegar</span>
+                                          )}
+                                        </div>
+                                      );
+                                    }
+                                  }
+                                } else if ((statusSlot === 'ABERTA' || statusSlot === 'FECHADA') && temInstrucaoDefinida && !temInstrutorVinculado) {
+                                  conteudo = (
+                                    <div className="qts-card-aula qts-card-aula--outra">
                                       <span style={{ fontWeight: 'bold', fontSize: '9.5px', textTransform: 'uppercase' }}>
-                                        {nomeMateria}
+                                        {instrucaoDefinida.toUpperCase()}
                                       </span>
-                                    )}
-                                    {nomeInstrutor && (
-                                      <span style={{ fontSize: '9.5px', textTransform: 'uppercase' }}>
-                                        {nomeInstrutor}
-                                      </span>
-                                    )}
-                                  </div>
-                                );
+                                    </div>
+                                  );
+                                } else {
+                                  const instrutorIdResolvido = aulaNesteSlot.instrutorId ?? aulaNesteSlot.instrutor?.id;
+                                  const materiaIdResolvido = aulaNesteSlot.materiaId ?? aulaNesteSlot.materia?.id;
+                                  const ehMinhaAula = instrutorIdResolvido != null && String(instrutorIdResolvido) === String(usuario?.id);
+
+                                  const materiaEncontrada = listaMaterias.find(
+                                    m => materiaIdResolvido != null && String(m.id) === String(materiaIdResolvido)
+                                  );
+                                  const instrutorEncontrado = listaInstrutores.find(
+                                    i => instrutorIdResolvido != null && String(i.id) === String(instrutorIdResolvido)
+                                  );
+
+                                  const nomeMateria =
+                                    aulaNesteSlot.instrucaoAvulsa ||
+                                    aulaNesteSlot.materiaNome ||
+                                    aulaNesteSlot.materia?.nome ||
+                                    materiaEncontrada?.nome ||
+                                    '';
+
+                                  const nomeInstrutor =
+                                    aulaNesteSlot.instrutorNome ||
+                                    aulaNesteSlot.instrutor?.nomeGuerra ||
+                                    aulaNesteSlot.instrutor?.nome ||
+                                    instrutorEncontrado?.nomeGuerra ||
+                                    instrutorEncontrado?.nome ||
+                                    (ehMinhaAula ? (usuario?.nomeGuerra || usuario?.nome) : '') ||
+                                    (instrutorIdResolvido != null ? `Instrutor ${instrutorIdResolvido}` : '');
+
+                                  const classeCard = ehMinhaAula || !isAdmin ? 'qts-card-aula--minha' : 'qts-card-aula--outra';
+
+                                  conteudo = (
+                                    <div className={`qts-card-aula ${classeCard}`}>
+                                      {nomeMateria && (
+                                        <span style={{ fontWeight: 'bold', fontSize: '9.5px', textTransform: 'uppercase' }}>
+                                          {nomeMateria}
+                                        </span>
+                                      )}
+                                      {nomeInstrutor && (
+                                        <span style={{ fontSize: '9.5px', textTransform: 'uppercase' }}>
+                                          {nomeInstrutor}
+                                        </span>
+                                      )}
+                                    </div>
+                                  );
+                                }
                               }
                             }
-                          }
 
-                          return (
-                            <td
-                              key={chave}
-                              className={classeCelula}
-                              onClick={() => {
-                                if (isAdmin && aulaNesteSlot && !estaEditandoEstaAula) {
-                                  abrirEdicaoAulaCoordenador(chave, aulaNesteSlot);
-                                } else if (isAdmin && !aulaNesteSlot && !marcacao && !qtsSemanaFechado) {
-                                  toggleCelulaQTS(horarioPadrao, dia);
-                                } else if (podeInstrutorAssumir && slotAssumindoChave !== chave) {
-                                  setSlotAssumindoChave(chave);
-                                  setMateriaEscolhidaNaGrade(minhasMaterias.length === 1 ? String(minhasMaterias[0].id) : '');
-                                }
-                              }}
-                            >
-                              {conteudo}
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                            return (
+                              <td
+                                key={chave}
+                                className={classeCelula}
+                                onClick={() => {
+                                  if (podeInstrutorAssumir && slotAssumindoChave !== chave) {
+                                    setSlotAssumindoChave(chave);
+                                    setMateriaEscolhidaNaGrade(minhasMaterias.length === 1 ? String(minhasMaterias[0].id) : '');
+                                  } else if (isAdmin && aulaNesteSlot && !estaEditandoEstaAula) {
+                                    abrirEdicaoAulaCoordenador(chave, aulaNesteSlot);
+                                  } else if (isAdmin && !aulaNesteSlot && !marcacao && !qtsSemanaFechado) {
+                                    toggleCelulaQTS(horarioPadrao, dia);
+                                  }
+                                }}
+                              >
+                                {conteudo}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
 
-              <div className="qts-rodape-oficial">
-                <div className="qts-rodape-data">
-                  {formatarDataPorExtensoSalvador(new Date())}
-                </div>
-                <div className="qts-rodape-assinatura">
-                  <div style={{ fontWeight: 'bold', textTransform: 'uppercase' }}>
-                    {nomeCoordenadorAssinatura}
+                <div className="qts-rodape-oficial">
+                  <div className="qts-rodape-data">
+                    {formatarDataPorExtensoSalvador(new Date())}
                   </div>
-                  <div>
-                    {cargoCoordenadorAssinatura}
+                  <div className="qts-rodape-assinatura">
+                    <div style={{ fontWeight: 'bold', textTransform: 'uppercase' }}>
+                      {nomeCoordenadorAssinatura}
+                    </div>
+                    <div>
+                      {cargoCoordenadorAssinatura}
+                    </div>
                   </div>
                 </div>
               </div>

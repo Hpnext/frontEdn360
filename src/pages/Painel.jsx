@@ -59,19 +59,13 @@ const estadoInicialInstrutor = {
   papel: 'INSTRUTOR'
 };
 
-const estadoInicialVinculoInstrutor = {
-  instrutorId: '',
-  turmaId: '',
-  pelotoesIds: []
-};
-
 const estadoInicialMateria = {
   nome: '',
   cargaHorariaTotal: '',
   semestreId: '',
-  instrutorId: '',
   turmaId: '',
-  pelotaoIds: []
+  pelotaoIds: [],
+  instrutoresPorPelotao: {}
 };
 
 export default function Painel() {
@@ -82,6 +76,7 @@ export default function Painel() {
   const [turmas, setTurmas] = useState([]);
   const [listaSemestres, setListaSemestres] = useState([]);
   const [listaInstrutores, setListaInstrutores] = useState([]);
+  const [listaUsuarios, setListaUsuarios] = useState([]);
 
   const navigate = useNavigate();
   const [formularioAtivo, setFormularioAtivo] = useState(null);
@@ -93,13 +88,6 @@ export default function Painel() {
   const [mensagemCadastroInstrutor, setMensagemCadastroInstrutor] = useState('');
   const [novoInstrutor, setNovoInstrutor] = useState(estadoInicialInstrutor);
   const [pelotoesTurmaSelecionadaInstrutor, setPelotoesTurmaSelecionadaInstrutor] = useState([]);
-
-  const [mensagemVinculoInstrutor, setMensagemVinculoInstrutor] = useState('');
-  const [dadosVinculoInstrutor, setDadosVinculoInstrutor] = useState(estadoInicialVinculoInstrutor);
-  const [vinculosAtuaisInstrutor, setVinculosAtuaisInstrutor] = useState({ turmas: [], pelotoes: [] });
-  const [pelotoesTurmaVinculo, setPelotoesTurmaVinculo] = useState([]);
-  const [carregandoVinculosExistentes, setCarregandoVinculosExistentes] = useState(false);
-  const [salvandoVinculoInstrutor, setSalvandoVinculoInstrutor] = useState(false);
 
   const [mensagemCadastroTurma, setMensagemCadastroTurma] = useState('');
   const [novaTurma, setNovaTurma] = useState({ nome: '', ano: '1', curso: '', nivelHierarquico: '' });
@@ -130,6 +118,7 @@ export default function Painel() {
           carregarTurmas();
           carregarSemestres();
           carregarInstrutores();
+          carregarUsuarios();
         }
       })
       .catch(error => {
@@ -146,6 +135,7 @@ export default function Painel() {
   const carregarTurmas = () => { api.get('/turmas').then(res => setTurmas(res.data)).catch(console.error); };
   const carregarSemestres = () => { api.get('/semestres').then(res => setListaSemestres(res.data)).catch(console.error); };
   const carregarInstrutores = () => { api.get('/instrutores').then(res => setListaInstrutores(res.data)).catch(console.error); };
+  const carregarUsuarios = () => { api.get('/usuarios').then(res => setListaUsuarios(Array.isArray(res.data) ? res.data : [])).catch(console.error); };
 
   const handleLogout = () => {
     localStorage.removeItem('auth_token');
@@ -205,6 +195,7 @@ export default function Painel() {
       setMensagemCadastroUsuario('Usuário cadastrado com sucesso!');
       setNovoUsuario({ nome: '', matricula: '', nomeGuerra: '', email: '', telefone: '', senha: '', papel: 'ALUNO', turmaId: '', situacao: 'ATIVO', pelotaoId: '' });
       setPelotoesTurmaSelecionada([]);
+      carregarUsuarios();
     } catch (error) {
       setMensagemCadastroUsuario(error.response?.data?.message || 'Erro: Dados inválidos.');
     }
@@ -370,144 +361,41 @@ export default function Painel() {
       setNovoInstrutor(estadoInicialInstrutor);
       setPelotoesTurmaSelecionadaInstrutor([]);
       carregarInstrutores();
+      carregarUsuarios();
     } catch (error) {
       setMensagemCadastroInstrutor(error.response?.data?.message || 'Erro ao cadastrar instrutor.');
     }
   };
 
-  const carregarVinculosDoInstrutorSelecionado = async (instrutorId) => {
-    if (!instrutorId) {
-      setVinculosAtuaisInstrutor({ turmas: [], pelotoes: [] });
-      return;
-    }
-    setCarregandoVinculosExistentes(true);
-    try {
-      const res = await api.get(`/instrutores/${instrutorId}/vinculos`);
-      setVinculosAtuaisInstrutor({
-        turmas: Array.isArray(res.data?.turmas) ? res.data.turmas : [],
-        pelotoes: Array.isArray(res.data?.pelotoes) ? res.data.pelotoes : []
-      });
-    } catch {
-      const instObj = listaInstrutores.find(i => String(i.id) === String(instrutorId));
-      setVinculosAtuaisInstrutor({
-        turmas: Array.isArray(instObj?.turmas) ? instObj.turmas : [],
-        pelotoes: Array.isArray(instObj?.pelotoes) ? instObj.pelotoes : []
-      });
-    } finally {
-      setCarregandoVinculosExistentes(false);
-    }
-  };
-
-  const handleSelecionarInstrutorParaVinculo = (instrutorId) => {
-    setMensagemVinculoInstrutor('');
-    setDadosVinculoInstrutor(prev => ({
-      ...prev,
-      instrutorId
-    }));
-    carregarVinculosDoInstrutorSelecionado(instrutorId);
-  };
-
-  const handleSelecionarTurmaParaVinculo = (turmaId) => {
-    setMensagemVinculoInstrutor('');
-    const turmaSelecionada = turmas.find(t => String(t.id) === String(turmaId));
-    const pelotoesDaTurma = turmaSelecionada?.pelotoes || [];
-    setPelotoesTurmaVinculo(pelotoesDaTurma);
-
-    const pelotoesJaVinculadosNessaTurma = pelotoesDaTurma
-      .filter(p => vinculosAtuaisInstrutor.pelotoes.some(vp => String(vp.id) === String(p.id)))
-      .map(p => String(p.id));
-
-    setDadosVinculoInstrutor(prev => ({
-      ...prev,
-      turmaId,
-      pelotoesIds: pelotoesJaVinculadosNessaTurma
-    }));
-  };
-
-  const togglePelotaoParaVinculoExistente = (pelotaoId) => {
-    const idStr = String(pelotaoId);
-    setMensagemVinculoInstrutor('');
-    setDadosVinculoInstrutor(prev => {
-      const atuais = (prev.pelotoesIds || []).map(String);
-      const existe = atuais.includes(idStr);
-      const proximos = existe ? atuais.filter(id => id !== idStr) : [...atuais, idStr];
-      return { ...prev, pelotoesIds: proximos };
+  const opcoesInstrutoresEGestores = (() => {
+    const mapa = new Map();
+    listaInstrutores.forEach(inst => {
+      if (inst?.id != null) {
+        mapa.set(String(inst.id), {
+          id: inst.id,
+          nome: inst.nomeGuerra || inst.nome,
+          matricula: inst.matricula,
+          papel: String(inst.papel || inst.role || 'INSTRUTOR').trim().toUpperCase(),
+          jaEhInstrutor: true
+        });
+      }
     });
-  };
-
-  const handleAdicionarTurmaAoInstrutor = async (e) => {
-    e.preventDefault();
-    const { instrutorId, turmaId, pelotoesIds } = dadosVinculoInstrutor;
-
-    if (!instrutorId) {
-      setMensagemVinculoInstrutor('Erro: Selecione um instrutor.');
-      return;
-    }
-    if (!turmaId) {
-      setMensagemVinculoInstrutor('Erro: Selecione a nova turma.');
-      return;
-    }
-
-    const instrutorExistente = listaInstrutores.find(i => String(i.id) === String(instrutorId));
-    if (!instrutorExistente) {
-      setMensagemVinculoInstrutor('Erro: Dados do instrutor não encontrados.');
-      return;
-    }
-
-    setSalvandoVinculoInstrutor(true);
-    setMensagemVinculoInstrutor('');
-
-    try {
-      const turmaNovaNum = parseInt(turmaId, 10);
-      const novosPelotoesNum = (pelotoesIds || [])
-        .map(id => parseInt(id, 10))
-        .filter(n => !Number.isNaN(n));
-
-      const turmasAntigas = [
-        ...(instrutorExistente.turmas || []).map(t => Number(t.id)),
-        ...(vinculosAtuaisInstrutor.turmas || []).map(t => Number(t.id)),
-        ...(instrutorExistente.turmaId ? [Number(instrutorExistente.turmaId)] : [])
-      ].filter(n => !Number.isNaN(n));
-
-      const pelotoesAntigos = [
-        ...(instrutorExistente.pelotoes || []).map(p => Number(p.id)),
-        ...(vinculosAtuaisInstrutor.pelotoes || []).map(p => Number(p.id)),
-        ...(instrutorExistente.pelotaoId ? [Number(instrutorExistente.pelotaoId)] : [])
-      ].filter(n => !Number.isNaN(n));
-
-      const turmasAtualizadas = Array.from(
-        new Set([...turmasAntigas, turmaNovaNum])
-      );
-
-      const pelotoesAtualizados = Array.from(
-        new Set([...pelotoesAntigos, ...novosPelotoesNum])
-      );
-
-      const payload = {
-        id: instrutorExistente.id,
-        nome: instrutorExistente.nome,
-        matricula: instrutorExistente.matricula,
-        nomeGuerra: instrutorExistente.nomeGuerra,
-        email: instrutorExistente.email,
-        telefone: instrutorExistente.telefone,
-        situacao: instrutorExistente.situacao || 'ATIVO',
-        turmaId: instrutorExistente.turmaId || turmaNovaNum,
-        pelotaoId: instrutorExistente.pelotaoId || pelotoesAtualizados[0] || null,
-        turmas: turmasAtualizadas.map(id => ({ id })),
-        pelotoes: pelotoesAtualizados.map(id => ({ id })),
-        papel: 'INSTRUTOR'
-      };
-
-      await api.put(`/instrutores/${instrutorExistente.id}`, payload);
-      setMensagemVinculoInstrutor('Nova turma e pelotão(ões) vinculados ao instrutor com sucesso!');
-      carregarInstrutores();
-      await carregarVinculosDoInstrutorSelecionado(instrutorExistente.id);
-    } catch (error) {
-      setMensagemVinculoInstrutor(error.response?.data?.message || 'Erro ao vincular nova turma ao instrutor.');
-    } finally {
-      setSalvandoVinculoInstrutor(false);
-    }
-  };
+    listaUsuarios.forEach(usr => {
+      if (usr?.id != null && !mapa.has(String(usr.id))) {
+        const papelUsr = String(usr.papel || usr.role || '').trim().toUpperCase();
+        if (PAPEIS_GESTAO_COORDENACAO.includes(papelUsr) || papelUsr === 'INSTRUTOR') {
+          mapa.set(String(usr.id), {
+            id: usr.id,
+            nome: usr.nomeGuerra || usr.nome,
+            matricula: usr.matricula,
+            papel: papelUsr,
+            jaEhInstrutor: false
+          });
+        }
+      }
+    });
+    return Array.from(mapa.values());
+  })();
 
   const handleInputTurmaChange = (e) => { setNovaTurma({ ...novaTurma, [e.target.name]: e.target.value }); };
   const handleCadastrarTurma = async (e) => {
@@ -552,7 +440,7 @@ export default function Painel() {
     const { name, value } = e.target;
     setMensagemCadastroMateria('');
     if (name === 'turmaId') {
-      setNovaMateria(prev => ({ ...prev, turmaId: value, pelotaoIds: [] }));
+      setNovaMateria(prev => ({ ...prev, turmaId: value, pelotaoIds: [], instrutoresPorPelotao: {} }));
       return;
     }
     setNovaMateria(prev => ({ ...prev, [name]: value }));
@@ -565,26 +453,63 @@ export default function Painel() {
       const atuais = (prev.pelotaoIds || []).map(String);
       const existe = atuais.includes(idStr);
       const proximos = existe ? atuais.filter(id => id !== idStr) : [...atuais, idStr];
-      return { ...prev, pelotaoIds: proximos };
+      const proximoMapa = { ...(prev.instrutoresPorPelotao || {}) };
+
+      if (existe) {
+        delete proximoMapa[idStr];
+      }
+
+      return { ...prev, pelotaoIds: proximos, instrutoresPorPelotao: proximoMapa };
     });
+  };
+
+  const handleInstrutorPelotaoMateriaChange = (pelotaoId, instrutorId) => {
+    const idStr = String(pelotaoId);
+    setMensagemCadastroMateria('');
+    setNovaMateria(prev => ({
+      ...prev,
+      instrutoresPorPelotao: {
+        ...(prev.instrutoresPorPelotao || {}),
+        [idStr]: instrutorId
+      }
+    }));
   };
 
   const handleCadastrarMateria = async (e) => {
     e.preventDefault();
     try {
+      if (!novaMateria.turmaId) {
+        setMensagemCadastroMateria('Erro: Selecione a turma para listar os pelotões.');
+        return;
+      }
+
       const pelotaoIdsNum = (novaMateria.pelotaoIds || [])
         .map(id => parseInt(id, 10))
         .filter(n => !Number.isNaN(n));
+
+      const atribuicoesPelotao = pelotaoIdsNum
+        .map(pId => {
+          const instIdStr = novaMateria.instrutoresPorPelotao?.[String(pId)];
+          const instIdNum = instIdStr ? parseInt(instIdStr, 10) : null;
+          if (!instIdNum || Number.isNaN(instIdNum)) return null;
+          return {
+            pelotaoId: pId,
+            instrutorId: instIdNum
+          };
+        })
+        .filter(Boolean);
 
       await api.post('/materias', {
         nome: novaMateria.nome,
         cargaHorariaTotal: novaMateria.cargaHorariaTotal ? parseInt(novaMateria.cargaHorariaTotal, 10) : 0,
         semestreId: parseInt(novaMateria.semestreId, 10),
-        instrutorId: novaMateria.instrutorId ? parseInt(novaMateria.instrutorId, 10) : null,
-        pelotaoIds: pelotaoIdsNum
+        instrutorId: null,
+        pelotaoIds: pelotaoIdsNum,
+        atribuicoesPelotao
       });
-      setMensagemCadastroMateria('Matéria cadastrada!');
+      setMensagemCadastroMateria('Matéria cadastrada e instrutores/gestores vinculados com sucesso!');
       setNovaMateria(estadoInicialMateria);
+      carregarInstrutores();
     } catch (error) {
       setMensagemCadastroMateria(error.response?.data?.message || 'Erro ao cadastrar matéria.');
     }
@@ -597,11 +522,9 @@ export default function Painel() {
   );
 
   const pelotoesDisponiveisMateria = (() => {
-    if (novaMateria.turmaId) {
-      const turmaSel = turmas.find(t => String(t.id) === String(novaMateria.turmaId));
-      return turmaSel?.pelotoes || [];
-    }
-    return turmas.flatMap(t => t.pelotoes || []);
+    if (!novaMateria.turmaId) return [];
+    const turmaSel = turmas.find(t => String(t.id) === String(novaMateria.turmaId));
+    return turmaSel?.pelotoes || [];
   })();
 
   return (
@@ -626,7 +549,7 @@ export default function Painel() {
         <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
           <img src={brasaoApm} alt="Brasão da Academia" style={{ width: '46px', height: 'auto' }} />
           <div>
-            <h1 style={{ margin: 0, fontSize: '18px', color: cores.texto }}>Sistema de Pontuação Acadêmica</h1>
+            <h1 style={{ margin: 0, fontSize: '18px', color: cores.texto }}>Sistema Acadêmico</h1>
             <p style={{ margin: 0, fontSize: '11px', color: cores.textoMuted, textTransform: 'uppercase', letterSpacing: '1px' }}>Academia de Polícia Militar — Bahia</p>
           </div>
         </div>
@@ -657,7 +580,7 @@ export default function Painel() {
                 <tbody>
                   {[
                     ['Nome', usuario.nome], ['Matrícula', usuario.matricula], ['Nome de Guerra', usuario.nomeGuerra],
-                    ['Papel', usuario.papel || usuario.role], ['Turma (ID)', usuario.turmaId || '-'], ['Situação', usuario.situacao || '-'],
+                    ['Papel', usuario.papel || usuario.role], ['Situação', usuario.situacao || '-'],
                   ].map(([rotulo, valor]) => (
                     <tr key={rotulo} style={{ borderBottom: `1px solid ${cores.borda}` }}>
                       <td style={{ padding: '11px 0', fontWeight: 'bold', color: cores.textoMuted }}>{rotulo}:</td>
@@ -706,7 +629,6 @@ export default function Painel() {
               <nav aria-label="Cadastros administrativos" style={{ display: 'flex', gap: '4px', marginTop: '28px', borderBottom: `1px solid ${cores.borda}`, overflowX: 'auto' }}>
                 <button role="tab" aria-selected={formularioAtivo === 'usuario'} className="tab-btn" onClick={() => abrirAba('usuario')}>+ Novo Usuário</button>
                 <button role="tab" aria-selected={formularioAtivo === 'instrutor'} className="tab-btn" onClick={() => abrirAba('instrutor')}>+ Novo Instrutor</button>
-                <button role="tab" aria-selected={formularioAtivo === 'vincular-instrutor'} className="tab-btn" onClick={() => abrirAba('vincular-instrutor')}>+ Vincular Turma/Pelotão</button>
                 <button role="tab" aria-selected={formularioAtivo === 'turma'} className="tab-btn" onClick={() => abrirAba('turma')}>+ Nova Turma</button>
                 <button role="tab" aria-selected={formularioAtivo === 'pelotao'} className="tab-btn" onClick={() => abrirAba('pelotao')}>+ Novo Pelotão</button>
                 <button role="tab" aria-selected={formularioAtivo === 'semestre'} className="tab-btn" onClick={() => abrirAba('semestre')}>+ Novo Semestre</button>
@@ -849,105 +771,6 @@ export default function Painel() {
                   </form>
                 )}
 
-                {formularioAtivo === 'vincular-instrutor' && (
-                  <form onSubmit={handleAdicionarTurmaAoInstrutor} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                    <div className="form-grid">
-                      <Campo label="Instrutor Existente" htmlFor="v-instrutor">
-                        <select
-                          id="v-instrutor"
-                          value={dadosVinculoInstrutor.instrutorId}
-                          onChange={(e) => handleSelecionarInstrutorParaVinculo(e.target.value)}
-                          required
-                          style={inputStyle}
-                        >
-                          <option value="" disabled>Selecione o Instrutor...</option>
-                          {listaInstrutores.map(inst => (
-                            <option key={inst.id} value={inst.id}>
-                              {inst.nomeGuerra || inst.nome} (Mat. {inst.matricula})
-                            </option>
-                          ))}
-                        </select>
-                      </Campo>
-
-                      <Campo label="Nova Turma para Vincular" htmlFor="v-turma">
-                        <select
-                          id="v-turma"
-                          value={dadosVinculoInstrutor.turmaId}
-                          onChange={(e) => handleSelecionarTurmaParaVinculo(e.target.value)}
-                          disabled={!dadosVinculoInstrutor.instrutorId}
-                          required
-                          style={{
-                            ...inputStyle,
-                            opacity: dadosVinculoInstrutor.instrutorId ? 1 : 0.6,
-                            cursor: dadosVinculoInstrutor.instrutorId ? 'pointer' : 'not-allowed'
-                          }}
-                        >
-                          <option value="" disabled>
-                            {dadosVinculoInstrutor.instrutorId ? 'Selecione a Turma...' : 'Escolha o instrutor antes'}
-                          </option>
-                          {turmas.map(turma => (
-                            <option key={turma.id} value={turma.id}>{turma.nome}</option>
-                          ))}
-                        </select>
-                      </Campo>
-                    </div>
-
-                    {dadosVinculoInstrutor.instrutorId && (
-                      <div style={{ fontSize: '12px', color: cores.textoMuted, backgroundColor: cores.bgDark, padding: '10px 12px', borderRadius: '5px', border: `1px solid ${cores.borda}` }}>
-                        {carregandoVinculosExistentes ? (
-                          <span>Carregando vínculos atuais do instrutor...</span>
-                        ) : (
-                          <>
-                            <div>
-                              <strong>Turmas já vinculadas:</strong>{' '}
-                              {vinculosAtuaisInstrutor.turmas.length > 0
-                                ? vinculosAtuaisInstrutor.turmas.map(t => t.nome).join(', ')
-                                : 'Nenhuma'}
-                            </div>
-                            <div style={{ marginTop: '4px' }}>
-                              <strong>Pelotões já vinculados:</strong>{' '}
-                              {vinculosAtuaisInstrutor.pelotoes.length > 0
-                                ? vinculosAtuaisInstrutor.pelotoes.map(p => p.nome).join(', ')
-                                : 'Nenhum'}
-                            </div>
-                          </>
-                        )}
-                      </div>
-                    )}
-
-                    {pelotoesTurmaVinculo.length > 0 && (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                        <span style={{ fontSize: '13px', color: cores.textoMuted, fontWeight: 'bold' }}>
-                          Selecione os Pelotões desta Turma (mantém os pelotões antigos das outras turmas):
-                        </span>
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
-                          {pelotoesTurmaVinculo.map(p => {
-                            const marcado = (dadosVinculoInstrutor.pelotoesIds || []).some(id => String(id) === String(p.id));
-                            return (
-                              <label
-                                key={p.id}
-                                style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', cursor: 'pointer', padding: '6px 10px', borderRadius: '5px', backgroundColor: cores.bgDark, border: `1px solid ${marcado ? cores.ouro : cores.borda}` }}
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={marcado}
-                                  onChange={() => togglePelotaoParaVinculoExistente(p.id)}
-                                />
-                                <span>{p.nome}</span>
-                              </label>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-
-                    <button type="submit" disabled={salvandoVinculoInstrutor} style={submitButtonStyle}>
-                      {salvandoVinculoInstrutor ? 'Salvando...' : 'Adicionar Turma ao Instrutor'}
-                    </button>
-                    {mensagemVinculoInstrutor && <div role="status" style={getFeedbackStyle(mensagemVinculoInstrutor)}>{mensagemVinculoInstrutor}</div>}
-                  </form>
-                )}
-
                 {formularioAtivo === 'materia' && (
                   <form onSubmit={handleCadastrarMateria} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
                     <div className="form-grid">
@@ -959,40 +782,54 @@ export default function Painel() {
                           {listaSemestres.map(s => <option key={s.id} value={s.id}>{s.nome}</option>)}
                         </select>
                       </Campo>
-                      <Campo label="Instrutor Principal" htmlFor="m-instrutor">
-                        <select id="m-instrutor" name="instrutorId" value={novaMateria.instrutorId} onChange={handleInputMateriaChange} required style={inputStyle}>
-                          <option value="" disabled>Selecione o Instrutor...</option>
-                          {listaInstrutores.map(i => <option key={i.id} value={i.id}>{i.nomeGuerra || i.nome}</option>)}
-                        </select>
-                      </Campo>
                       <Campo label="Turma (para filtrar pelotões)" htmlFor="m-turma">
-                        <select id="m-turma" name="turmaId" value={novaMateria.turmaId} onChange={handleInputMateriaChange} style={inputStyle}>
-                          <option value="">Todas as Turmas...</option>
+                        <select id="m-turma" name="turmaId" value={novaMateria.turmaId} onChange={handleInputMateriaChange} required style={inputStyle}>
+                          <option value="" disabled>Selecione a Turma...</option>
                           {turmas.map(t => <option key={t.id} value={t.id}>{t.nome}</option>)}
                         </select>
                       </Campo>
                     </div>
 
                     {pelotoesDisponiveisMateria.length > 0 && (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                         <span style={{ fontSize: '13px', color: cores.textoMuted, fontWeight: 'bold' }}>
-                          Pelotões Vinculados a Esta Matéria:
+                          Pelotões Vinculados e Instrutor de Cada Pelotão:
                         </span>
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                           {pelotoesDisponiveisMateria.map(p => {
-                            const marcada = (novaMateria.pelotaoIds || []).some(id => String(id) === String(p.id));
+                            const idStr = String(p.id);
+                            const marcada = (novaMateria.pelotaoIds || []).some(id => String(id) === idStr);
+                            const instPelotaoVal = novaMateria.instrutoresPorPelotao?.[idStr] ?? '';
                             return (
-                              <label
+                              <div
                                 key={p.id}
-                                style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', cursor: 'pointer', padding: '6px 10px', borderRadius: '5px', backgroundColor: cores.bgDark, border: `1px solid ${marcada ? cores.ouro : cores.borda}` }}
+                                style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px', padding: '8px 12px', borderRadius: '5px', backgroundColor: cores.bgDark, border: `1px solid ${marcada ? cores.ouro : cores.borda}` }}
                               >
-                                <input
-                                  type="checkbox"
-                                  checked={marcada}
-                                  onChange={() => togglePelotaoMateria(p.id)}
-                                />
-                                <span>{p.nome}</span>
-                              </label>
+                                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', cursor: 'pointer' }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={marcada}
+                                    onChange={() => togglePelotaoMateria(p.id)}
+                                  />
+                                  <span>{p.nome}</span>
+                                </label>
+
+                                {marcada && (
+                                  <select
+                                    aria-label={`Instrutor para ${p.nome}`}
+                                    value={instPelotaoVal}
+                                    onChange={(e) => handleInstrutorPelotaoMateriaChange(p.id, e.target.value)}
+                                    style={{ ...inputStyle, width: 'auto', minWidth: '240px', padding: '6px 10px', fontSize: '12px' }}
+                                  >
+                                    <option value="">Instrutor / Oficial deste pelotão...</option>
+                                    {opcoesInstrutoresEGestores.map(pessoa => (
+                                      <option key={pessoa.id} value={pessoa.id}>
+                                        {pessoa.nome} {pessoa.papel !== 'INSTRUTOR' ? `(${pessoa.papel})` : ''}
+                                      </option>
+                                    ))}
+                                  </select>
+                                )}
+                              </div>
                             );
                           })}
                         </div>

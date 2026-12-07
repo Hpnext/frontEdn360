@@ -107,12 +107,67 @@ export default function InstrutoresMaterias() {
     setFiltroPelotao('');
   };
 
-  const getMateriasDoInstrutor = (instrutorId) => {
+  const obterPelotoesDaMateriaParaInstrutor = (materia, instrutorId) => {
+    const instIdStr = String(instrutorId);
+    const nomes = [];
+
+    if (Array.isArray(materia.atribuicoesPelotao) && materia.atribuicoesPelotao.length > 0) {
+      materia.atribuicoesPelotao.forEach(a => {
+        if (String(a.instrutorId) === instIdStr) {
+          const pObj = listaPelotoes.find(p => String(p.id) === String(a.pelotaoId));
+          nomes.push(a.pelotaoNome || pObj?.nome || `Pelotão ${a.pelotaoId}`);
+        }
+      });
+    }
+
+    if (nomes.length === 0) {
+      const ehInstrutorGeral =
+        String(materia.instrutorId) === instIdStr ||
+        (materia.instrutor && String(materia.instrutor.id) === instIdStr);
+
+      if (ehInstrutorGeral && Array.isArray(materia.pelotaoNomes)) {
+        materia.pelotaoNomes.forEach(n => {
+          if (n) nomes.push(n);
+        });
+      }
+    }
+
+    return Array.from(new Set(nomes));
+  };
+
+  const getMateriasDoInstrutor = (instrutorId, pelotaoIdFiltro = '') => {
     if (!instrutorId) return [];
-    return listaMaterias.filter(m =>
-      String(m.instrutorId) === String(instrutorId) ||
-      (m.instrutor && String(m.instrutor.id) === String(instrutorId))
-    );
+    const instIdStr = String(instrutorId);
+    const pFiltroStr = pelotaoIdFiltro ? String(pelotaoIdFiltro) : '';
+
+    return listaMaterias.filter(m => {
+      const temAtribuicoes = Array.isArray(m.atribuicoesPelotao) && m.atribuicoesPelotao.length > 0;
+
+      if (temAtribuicoes) {
+        if (pFiltroStr) {
+          return m.atribuicoesPelotao.some(
+            a => String(a.instrutorId) === instIdStr && String(a.pelotaoId) === pFiltroStr
+          );
+        }
+        return m.atribuicoesPelotao.some(a => String(a.instrutorId) === instIdStr);
+      }
+
+      const ehInstrutorGeral =
+        String(m.instrutorId) === instIdStr ||
+        (m.instrutor && String(m.instrutor.id) === instIdStr);
+
+      if (!ehInstrutorGeral) return false;
+
+      if (pFiltroStr) {
+        const idsPelotoesMateria = [
+          ...(Array.isArray(m.pelotaoIds) ? m.pelotaoIds.map(String) : []),
+          ...(Array.isArray(m.pelotoes) ? m.pelotoes.map(p => String(p?.id ?? p)) : [])
+        ];
+        return idsPelotoesMateria.includes(pFiltroStr);
+      }
+
+      return true;
+    });
   };
 
   const instrutoresFiltrados = (() => {
@@ -141,6 +196,16 @@ export default function InstrutoresMaterias() {
         ...(Array.isArray(inst.pelotoes) ? inst.pelotoes.map(p => String(p.id)) : [])
       ]);
 
+      listaMaterias.forEach(m => {
+        if (Array.isArray(m.atribuicoesPelotao)) {
+          m.atribuicoesPelotao.forEach(a => {
+            if (String(a.instrutorId) === String(inst.id) && a.pelotaoId != null) {
+              idsPelotoesInst.add(String(a.pelotaoId));
+            }
+          });
+        }
+      });
+
       turmas.forEach(t => {
         const temPelotaoNaTurma = (t.pelotoes || []).some(p => idsPelotoesInst.has(String(p.id)));
         if (temPelotaoNaTurma) {
@@ -168,6 +233,16 @@ export default function InstrutoresMaterias() {
         ...(inst.pelotao?.id != null ? [String(inst.pelotao.id)] : []),
         ...(Array.isArray(inst.pelotoes) ? inst.pelotoes.map(p => String(p.id)) : [])
       ];
+
+      listaMaterias.forEach(m => {
+        if (Array.isArray(m.atribuicoesPelotao)) {
+          m.atribuicoesPelotao.forEach(a => {
+            if (String(a.instrutorId) === String(inst.id) && a.pelotaoId != null) {
+              idsPelotoesInst.push(String(a.pelotaoId));
+            }
+          });
+        }
+      });
 
       idsPelotoesInst.forEach(pId => {
         const pGlobal = listaPelotoes.find(p => String(p.id) === pId);
@@ -201,15 +276,17 @@ export default function InstrutoresMaterias() {
       .map(inst => {
         const turmasInst = resolverTurmasDoInstrutor(inst);
         const pelotoesInst = resolverPelotoesDoInstrutor(inst);
-        const materiasInst = getMateriasDoInstrutor(inst.id).map(mat => {
+        const materiasInst = getMateriasDoInstrutor(inst.id, filtroPelotao).map(mat => {
           const semId = mat.semestreId ?? mat.semestre?.id;
           const semObj = listaSemestres.find(s => String(s.id) === String(semId));
           const cargaTotal = Number(mat.cargaHorariaTotal ?? 0);
           const cargaMinistrada = Number(mat.cargaHorariaMinistrada ?? 0);
           const cargaRestante = Math.max(0, cargaTotal - cargaMinistrada);
+          const pelotoesDaMateria = obterPelotoesDaMateriaParaInstrutor(mat, inst.id);
           return {
             ...mat,
             semestreNome: mat.semestre?.nome || mat.semestreNome || semObj?.nome || '-',
+            pelotoesDaMateria,
             cargaTotal,
             cargaMinistrada,
             cargaRestante
@@ -455,6 +532,11 @@ export default function InstrutoresMaterias() {
                           <div style={{ fontWeight: 'bold', fontSize: '13px', color: cores.texto }}>
                             {mat.nome}
                           </div>
+                          {mat.pelotoesDaMateria.length > 0 && (
+                            <div style={{ fontSize: '11px', color: cores.ouro }}>
+                              Pelotão(ões): <strong>{mat.pelotoesDaMateria.join(', ')}</strong>
+                            </div>
+                          )}
                           <div style={{ fontSize: '11px', color: cores.textoMuted, display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
                             <span>Semestre: <strong>{mat.semestreNome}</strong></span>
                             <span>
